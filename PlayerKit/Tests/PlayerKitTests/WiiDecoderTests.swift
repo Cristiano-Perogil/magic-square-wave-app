@@ -291,6 +291,19 @@ func wiiAudioGraphChangesSampleRateAndDeliversFiniteEnd() async throws {
         return
     }
     #expect(loopElapsed >= Double(4 * blockSize) / 32_000)
+
+    let timedEvents = AsyncStream.makeStream(of: AudioPlayback.Event.self)
+    let limit = 2_500.0 / 32_000
+    try await player.start(file: loop, maximumDuration: limit) { event in
+        timedEvents.continuation.yield(event)
+        timedEvents.continuation.finish()
+    }
+    guard case let .ended(timedElapsed) = await firstPlaybackEvent(in: timedEvents.stream) else {
+        await player.stop()
+        Issue.record("Expected a looping cue to stop at the playlist duration")
+        return
+    }
+    #expect(timedElapsed == limit)
 }
 
 private func firstPlaybackEvent(in stream: AsyncStream<AudioPlayback.Event>) async -> AudioPlayback.Event? {

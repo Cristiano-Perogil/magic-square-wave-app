@@ -264,6 +264,23 @@ private func zip(_ entries: [(String, Data)], compression: UInt32 = 6) throws ->
     }
 }
 
+@Test func acceptedRelationshipsPersistAndAreDeletedWithAlbum() async throws {
+    try await withLibrary { root, store in
+        let archive = try write(zip([(overworld, fixture(overworld))]), named: "album.zip", to: root)
+        _ = try await store.importFile(archive)
+        let snapshot = try await store.snapshot()
+        let album = try #require(snapshot.artworkAlbums.first)
+        let track = try #require(snapshot.tracks.first)
+        try await store.saveTrackRelationship(albumID: album.id, key: "map", trackID: track.id)
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        #expect(try await reopened.trackRelationships(for: album.id)["map"] == track.id)
+        try await store.remove(albumID: album.id)
+        #expect(try await reopened.trackRelationships(for: album.id).isEmpty)
+        let folder = root.appending(path: "Library/TrackRelationships")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+}
+
 @Test func removingLocalAlbumKeepsOtherCollectionWithSameTitle() async throws {
     try await withLibrary { root, store in
         let first = try write(zip([(overworld, fixture(overworld))]), named: "Coleção A.zip", to: root)

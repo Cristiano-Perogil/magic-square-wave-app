@@ -43,12 +43,23 @@ final class HTMLDocument {
     }
 
     func text(_ path: String, in node: xmlNodePtr? = nil) -> String? {
+        guard let content = content(path, in: node) else { return nil }
+        let text = content.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return text.isEmpty ? nil : String(text.prefix(300))
+    }
+
+    func lines(in node: xmlNodePtr, limit: Int) -> [String] {
+        guard let content = content(".", in: node) else { return [] }
+        return content.split(whereSeparator: \.isNewline).prefix(limit).compactMap { line in
+            let text = String(line.prefix(300)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+    }
+
+    private func content(_ path: String, in node: xmlNodePtr?) -> String? {
         guard let match = nodes(path, in: node).first,
               let value = xmlNodeGetContent(match) else { return nil }
         defer { xmlFree(value) }
-        let text = String(cString: value)
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
-        return text.isEmpty ? nil : String(text.prefix(300))
+        return String(cString: value)
     }
 }

@@ -1,0 +1,45 @@
+import SwiftUI
+
+struct LibraryGrid<Cards: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ViewBuilder let cards: () -> Cards
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(
+                columns: [GridItem(typeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 142),
+                                   spacing: 16, alignment: .topLeading)],
+                alignment: .leading,
+                spacing: 24,
+                content: cards
+            )
+            .padding(16)
+        }
+    }
+}
+
+struct LibraryGridCard<Cover: View>: View {
+    let title: String
+    let subtitle: String
+    @ViewBuilder let cover: () -> Cover
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            cover().aspectRatio(1, contentMode: .fit)
+            ZStack(alignment: .topLeading) {
+                labels(reservingSpace: true).hidden().accessibilityHidden(true)
+                labels(reservingSpace: false)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func labels(reservingSpace: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.headline).lineLimit(2, reservesSpace: reservingSpace)
+            Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2, reservesSpace: reservingSpace)
+        }
+    }
+}

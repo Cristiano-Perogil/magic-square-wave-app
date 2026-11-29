@@ -140,6 +140,9 @@ public actor LibraryStore {
 
         let otherReferences = albums.filter { $0.id != albumID }.flatMap(\.trackIDs)
         var metadataFiles: [URL] = []
+        if album.trackIDs == ids {
+            metadataFiles.append(relationshipURL(for: albumID))
+        }
         if let record = try context.fetch(FetchDescriptor<CatalogRecord>())
             .first(where: { Self.digest($0.externalID) == albumID }) {
             let exclusions = try exclusions(in: context)
@@ -213,10 +216,40 @@ public actor LibraryStore {
                 try FileManager.default.removeItem(at: file)
             }
         }
+        let relationships = root.appending(path: "TrackRelationships", directoryHint: .isDirectory)
+        if FileManager.default.fileExists(atPath: relationships.path) {
+            let retained = Set(try artworkAlbums(for: tracks()).map { Self.digest($0.id) })
+            for file in try FileManager.default.contentsOfDirectory(at: relationships, includingPropertiesForKeys: nil)
+                where file.pathExtension == "json" && !retained.contains(file.deletingPathExtension().lastPathComponent) {
+                try FileManager.default.removeItem(at: file)
+            }
+        }
     }
 
     public func mediaURL(for track: Track) -> URL {
         media.appending(path: track.storageName, directoryHint: .notDirectory)
+    }
+
+    private func relationshipURL(for albumID: String) -> URL {
+        root.appending(path: "TrackRelationships").appending(path: Self.digest(albumID) + ".json")
+    }
+
+    public func trackRelationships(for albumID: String) throws -> [String: String] {
+        let url = relationshipURL(for: albumID)
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+        return try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+    }
+
+    public func saveTrackRelationship(albumID: String, key: String, trackID: String) throws {
+        let albums = try snapshot().artworkAlbums
+        guard albums.contains(where: { $0.id == albumID && $0.trackIDs.contains(trackID) }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        var relationships = try trackRelationships(for: albumID)
+        relationships[key] = trackID
+        let url = relationshipURL(for: albumID)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(relationships).write(to: url, options: .atomic)
     }
 
     public static func archiveByteLimit(profile: ArchiveProfile = .standard) throws -> Int {
