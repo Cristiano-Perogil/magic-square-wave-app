@@ -1,0 +1,68 @@
+name: PR checks comment
+
+on:
+  workflow_run:
+    workflows: [PR checks]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', base: 'main', per_page: 100
+            });
+            const matching = pulls.filter(pr =>
+              pr.head.sha === run.head_sha &&
+              pr.head.repo && run.head_repository &&
+              pr.head.repo.id === run.head_repository.id
+            );
+            if (matching.length !== 1) {
+              core.notice(`Nenhum PR aberto correspondente, ou associação ambígua: ${matching.length}`);
+              return;
+            }
+            const pr = matching[0];
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              owner, repo, run_id: run.id, per_page: 100
+            });
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: pr.number, per_page: 100
+            });
+            const marker = '<!-- pr-checks-summary -->';
+            const safe = value => String(value).replace(/[\r\n]/g, ' ').replace(/`/g, "'");
+            const checks = ['Feature branch', 'SwiftLint', 'Dependency review', 'Unit tests'];
+            const lines = [marker, '## Resultado dos checks', '',
+              `Commit: \`${run.head_sha}\` · [Execução do Actions](${run.html_url})`, ''];
+            for (const name of checks) {
+              const job = jobs.find(item => item.name === name);
+              lines.push(`- **${name}:** ${job ? safe(job.conclusion || job.status) : 'não executado'}`);
+            }
+            lines.push('', '## Arquivos modificados', '');
+            for (const file of files) {
+              lines.push(`- \`${safe(file.filename)}\` (${safe(file.status)}, +${file.additions}/-${file.deletions})`);
+            }
+            if (!files.length) lines.push('Nenhum arquivo encontrado.');
+            let body = lines.join('\n');
+            if (body.length > 60000) body = body.slice(0, 59000) + '\n\nLista truncada; consulte a aba Files changed.';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: pr.number, per_page: 100
+            });
+            const previous = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' && comment.body?.includes(marker)
+            );
+            if (previous) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+            }

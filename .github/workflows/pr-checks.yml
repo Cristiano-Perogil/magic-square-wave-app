@@ -1,0 +1,79 @@
+name: PR checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  branch:
+    name: Feature branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate source branch
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [[ ! "$HEAD_REF" =~ ^feature/.+ ]]; then
+            echo 'A branch de origem deve começar com feature/.' >&2
+            exit 1
+          fi
+
+  lint:
+    name: SwiftLint
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install swiftlint
+      - run: swiftlint lint --reporter github-actions-logging
+
+  vulnerabilities:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: low
+
+  tests:
+    name: Unit tests
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run PlayerKit tests
+        run: swift test --package-path PlayerKit --enable-code-coverage
+
+  summary:
+    name: Checks summary
+    if: always()
+    needs: [branch, lint, vulnerabilities, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Summarize checks and changed files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo '## Resultado dos checks'
+            echo "$RESULTS" | jq -r 'to_entries[] | "- \(.key): \(.value.result)"'
+            echo
+            echo '## Arquivos modificados'
+            gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --jq '.[] | "- `\(.filename)` (\(.status), +\(.additions)/-\(.deletions))"'
+          } >> "$GITHUB_STEP_SUMMARY"
