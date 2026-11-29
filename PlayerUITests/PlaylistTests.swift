@@ -1,0 +1,108 @@
+import XCTest
+
+final class PlaylistTests: XCTestCase {
+    @MainActor
+    func testNextCanAdvanceBetweenOccurrencesOfTheSameTrack() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let tab = app.tabBars.buttons["Playlists"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        app.buttons["add-playlist"].tap()
+
+        let name = "Faixas repetidas " + UUID().uuidString.prefix(6)
+        let title = app.textFields["playlist-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText(name)
+        app.buttons["Adicionar músicas"].tap()
+        app.buttons["Faixas"].tap()
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("Overworld")
+        let track = app.buttons["playlist-picker-track-11a Overworld.spc"]
+        try XCTSkipUnless(track.waitForExistence(timeout: 5), "Requires the local Super Mario World collection.")
+        track.tap()
+        track.tap()
+        app.buttons["confirm-playlist-tracks"].tap()
+        app.buttons["save-playlist"].tap()
+
+        let card = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "playlist-card", name)).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.tap()
+        app.buttons["play-playlist"].tap()
+        let rows = app.buttons.matching(identifier: "playlist-track")
+        let first = rows.element(boundBy: 0)
+        let second = rows.element(boundBy: 1)
+        let current = rows.matching(NSPredicate(format: "value == %@", "Reproduzindo")).firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 10))
+        let firstWasPlaying = (first.value as? String) == "Reproduzindo"
+        app.buttons["Próxima faixa"].firstMatch.tap()
+        assertPlaying(firstWasPlaying ? second : first)
+
+        app.buttons["playlist-options"].tap()
+        app.buttons["Editar playlist"].tap()
+        let entries = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "playlist-edit-entry-"))
+        XCTAssertTrue(entries.firstMatch.waitForExistence(timeout: 10))
+        for _ in 0..<2 {
+            entries.firstMatch.swipeLeft()
+            let delete = app.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "Apagar", "Remover"])).firstMatch
+            XCTAssertTrue(delete.waitForExistence(timeout: 5))
+            delete.tap()
+        }
+        app.buttons["save-playlist"].tap()
+        XCTAssertTrue(app.buttons["playlist-options"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["open-now-playing"].exists)
+
+        app.buttons["playlist-options"].tap()
+        app.buttons["Remover playlist"].tap()
+        app.alerts["Remover playlist?"].buttons["Remover"].tap()
+        XCTAssertTrue(app.buttons["add-playlist"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["open-now-playing"].exists)
+    }
+
+    @MainActor
+    private func assertPlaying(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Reproduzindo"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [playing], timeout: 10), .completed, file: file, line: line)
+    }
+
+    func testFullScreenPlaylistCreationAndRemoval() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        let tab = app.tabBars.buttons["Playlists"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        let add = app.buttons["add-playlist"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+
+        let title = app.textFields["playlist-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertFalse(tab.isHittable)
+        XCTAssertTrue(app.buttons["Escolher capa da galeria"].exists)
+        app.buttons["Adicionar músicas"].tap()
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Jogos"].exists)
+        XCTAssertTrue(app.buttons["Faixas"].exists)
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+
+        let name = "Playlist de teste " + UUID().uuidString.prefix(6)
+        title.tap()
+        title.typeText(name)
+        app.buttons["save-playlist"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "playlist-card", name)).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.tap()
+        app.buttons["playlist-options"].tap()
+        app.buttons["Remover playlist"].tap()
+        let alert = app.alerts["Remover playlist?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        alert.buttons["Remover"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertFalse(card.exists)
+    }
+}

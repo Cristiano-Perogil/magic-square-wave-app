@@ -22,7 +22,7 @@ struct ContentView: View {
                 library
             }
             Tab("Playlists", systemImage: "music.note.list") {
-                placeholder("Playlists", icon: "music.note.list", description: "As playlists estarão disponíveis em uma próxima versão.")
+                PlaylistsView(player: model, catalog: catalog)
             }
             Tab("Catálogo", systemImage: "magnifyingglass") {
                 CatalogView(catalog: catalog)
@@ -101,8 +101,10 @@ struct ContentView: View {
                 }
             }
             Button("Cancelar", role: .cancel) { pendingRemoval = nil }
-        } message: { _ in
-            Text("A remoção será aplicada ao álbum selecionado.")
+        } message: { removal in
+            Text(removal.trackID == nil
+                 ? "O álbum, seus arquivos e as associações de faixas criadas para playlists serão removidos."
+                 : "A faixa será removida do álbum selecionado.")
         }
         .task {
             await model.load(prepareCatalog: catalog.refreshLibraryStatus)
@@ -146,29 +148,16 @@ struct ContentView: View {
                         Text("Importe um SPC ou um álbum ZIP pelo app Arquivos.")
                     } actions: {
                         Button("Importar arquivos") { showingImporter = true }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(PrimaryActionButtonStyle())
                             .disabled(model.isImporting)
                     }
                 } else {
-                    ScrollView {
-                        LazyVGrid(
-                            columns: [
-                                GridItem(
-                                    typeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 142),
-                                    spacing: 16,
-                                    alignment: .topLeading
-                                )
-                            ],
-                            alignment: .leading,
-                            spacing: 24
-                        ) {
-                            ForEach(model.games) { game in
-                                NavigationLink(value: game.id) { gameCard(game) }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("album-\(game.id)")
-                            }
+                    LibraryGrid {
+                        ForEach(model.games) { game in
+                            NavigationLink(value: game.id) { gameCard(game) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("album-\(game.id)")
                         }
-                        .padding(16)
                     }
                 }
             }
@@ -193,30 +182,8 @@ struct ContentView: View {
     }
 
     private func gameCard(_ game: PlayerViewModel.Game) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        LibraryGridCard(title: game.name, subtitle: "\(game.platform) · \(game.tracks.count == 1 ? "1 faixa" : "\(game.tracks.count) faixas")") {
             AlbumCover(url: model.artworkURL(forAlbumID: game.id))
-                .aspectRatio(1, contentMode: .fit)
-            ZStack(alignment: .topLeading) {
-                gameCardText(game, reservesSpace: true)
-                    .hidden()
-                    .accessibilityHidden(true)
-                gameCardText(game, reservesSpace: false)
-            }
-        }
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func gameCardText(_ game: PlayerViewModel.Game, reservesSpace: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(game.name)
-                .font(.headline)
-                .lineLimit(2, reservesSpace: reservesSpace)
-            Text("\(game.platform) · \(game.tracks.count == 1 ? "1 faixa" : "\(game.tracks.count) faixas")")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(2, reservesSpace: reservesSpace)
         }
     }
 
@@ -389,13 +356,6 @@ struct ContentView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-    }
-
-    private func placeholder(_ title: String, icon: String, description: String) -> some View {
-        NavigationStack {
-            ContentUnavailableView(title, systemImage: icon, description: Text(description))
-                .navigationTitle(title)
-        }
     }
 }
 

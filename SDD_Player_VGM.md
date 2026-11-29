@@ -28,7 +28,7 @@ App pessoal nativo para iPhone, com interface em português e reprodução pela 
 | --- | --- |
 | Biblioteca | Importa SPC e AST avulsos e ZIP com SPC, NSF, NSFE, BRSTM, BNS ou AST pelo app Arquivos. Organiza por jogo e coleção, exibe metadados e permite remover faixas ou álbuns. |
 | Catálogo | O Zophar fornece listas paginadas por console, busca global, detalhes e pacotes originais para SNES, NES e Nintendo Wii. |
-| Configurações | Integração opcional com o SteamGridDB para buscar e baixar capas. A aba Playlists é uma tela inicial sem gerenciamento de playlists. |
+| Configurações | Integração opcional com o SteamGridDB para buscar e baixar capas. A aba Playlists oferece listas manuais e rascunhos com o modelo local da Apple. |
 | Reprodução | Em primeiro e segundo plano, com miniplayer, Agora Reproduzindo, tela bloqueada e Central de Controle. Troca de faixa manual e modo aleatório. |
 | Formatos adicionais | VGM/VGZ de Sega e USF/miniUSF de Nintendo 64 seguem como extensões. É possível habilitar a listagem desses consoles no JSON enquanto a importação estiver indisponível. |
 
@@ -70,7 +70,7 @@ Use `TabView`, `NavigationStack`, `List`, `fileImporter`, símbolos SF e compone
 | Agora Reproduzindo | Folha sem rolagem, com fechar à esquerda, arte, faixa, jogo, tempo decorrido, controles e modo aleatório. Na horizontal, arte e controles ficam lado a lado. O título ocupa uma linha com movimento contínuo e respeita Reduzir Movimento. Foco no título ao abrir e retorno ao miniplayer ao fechar, quando presente. A pausa mantém a folha aberta. |
 | Catálogo | Nota inicial de atribuição e grade de consoles. Cada cartão dispara uma seleção. Consoles e jogos usam o mesmo caminho tipado no `NavigationStack`. Um jogo selecionado na lista ou na busca é empilhado sobre a lista de origem. A busca nativa fica visível ao entrar na tela inicial ou em um console. A primeira busca é global e a segunda é restrita ao console da página. Ambas paginam e voltam à primeira página ao mudar o termo. Use linhas nativas com um único elemento acessível e área de foco que cobre a linha. Exiba título, console e formato, com ano, título alternativo e desenvolvedora quando disponíveis. |
 | Detalhe de jogo no Catálogo | Navegação empilhada com voltar padrão no topo. Mostre metadados e lista de faixas. Coloque **Baixar** abaixo do título e do subtítulo, em uma cápsula na cor de acento com proporções aproximadas de 74 × 32 pontos e área de toque de pelo menos 44 pontos de altura. Preserve o progresso abaixo do cabeçalho. Uma linha com a quantidade de avisos abre a subpágina **Avisos de importação**, com voltar padrão. A mesma ação retoma uma transferência quando houver dados de retomada. Voltar deixa a transferência em andamento. |
-| Playlists e Configurações | Playlists permanece como tela inicial. Use um `Form` nativo com a chave **Loop de faixas** na seção Reprodução. A seção Integrações abre a subpágina **Capas do SteamGridDB**, com link para a API, campo seguro e ação **Cancelar integração** após salvar. |
+| Playlists e Configurações | A aba Playlists reutiliza a grade da Biblioteca. Os editores manual e com IA têm navegação própria em tela cheia. Use um `Form` nativo com a chave **Loop de faixas** na seção Reprodução. A seção Integrações abre a subpágina **Capas do SteamGridDB**, com link para a API, campo seguro e ação **Cancelar integração** após salvar. |
 
 Use textos orientados à ação, rótulos e valores acessíveis para controles por ícone e indicadores de estado que funcionem também sem cor. Oculte a arte decorativa do VoiceOver. Preserve os identificadores dos testes de interface ao mexer nos controles, como `mini-player-transport`, `open-now-playing`, `now-playing-transport`, `playback-elapsed`, `catalog-add-to-library`. [Abas e Biblioteca](MagicSquareWaves/ContentView.swift) · [Agora Reproduzindo](MagicSquareWaves/NowPlayingView.swift) · [Lista do Catálogo](MagicSquareWaves/CatalogView.swift) · [Detalhe do Catálogo](MagicSquareWaves/CatalogAlbumView.swift)
 
@@ -136,6 +136,26 @@ O SteamGridDB fornece arte independente das trilhas do Zophar. A configuração 
 
 [API do SteamGridDB](https://www.steamgriddb.com/api/v2) · [Cliente HTTP](PlayerKit/Sources/PlayerCatalog/SteamGridDB.swift) · [Correspondência](PlayerKit/Sources/PlayerCatalog/ArtworkMatch.swift) · [Fila e apresentação](MagicSquareWaves/PlayerViewModel.swift)
 
+## Playlists
+
+`PlaylistStore` salva um registro JSON atômico por lista, com a capa reduzida a 512 px e o ID de cada ocorrência. A faixa usa os IDs de álbum e mídia já presentes na Biblioteca. Repetições usam ocorrências distintas. Remover a playlist elimina o registro e sua capa. Arquivos de música pertencem à Biblioteca. Uma faixa removida da Biblioteca deixa de ser reproduzível na playlist e aparece como indisponível na edição.
+
+O editor manual busca por álbum, jogo ou faixa. A lista avança quando cada faixa termina. Faixas manuais tocam uma passagem. Em um rascunho cronológico, o limite de duração do momento impede que um tema em loop segure toda a lista. O player e o miniplayer mantêm a arte do álbum da faixa em reprodução.
+
+Ao salvar uma edição da playlist ativa, reconcilie a fila com as ocorrências salvas. Preserve a faixa atual e a ordem aleatória já sorteada quando ela ainda existir. Se a ocorrência atual for removida, encerre a sessão. A prévia pausa o player principal e os comandos de retomada ou troca interrompem a prévia antes de iniciar outra reprodução.
+
+### Geração local
+
+A geração com IA está em **beta**. A confirmação da sequência e das faixas depende de revisão humana. A disponibilidade de fontes, os títulos dos arquivos e o conteúdo da biblioteca variam entre jogos. O Foundation Models opera no dispositivo e a pesquisa textual requer internet.
+
+O editor exibe **Criar com IA** quando o Foundation Models está disponível. A pré-análise procura títulos e nomes alternativos instalados. Para um portal, valida os dois jogos e exige a indicação da fase. O app envia o título e a plataforma às consultas públicas de gameplay. O modelo local recebe até 400 caracteres do pedido, rótulos dos momentos e candidatos extraídos dos metadados. A busca combina o índice aberto e índices públicos de guias e usa o Zophar para enriquecer a identidade das faixas. Extraia referências de fases e chefes das fontes obtidas e mantenha os links para a revisão.
+
+O aplicativo monta o grafo em memória, ordena os nós e valida os pontos de entrada e retorno. Uma campanha completa conserva correspondências únicas de metadados. Para as demais escolhas, envie ao Foundation Models um recorte com até quatro momentos e seus candidatos locais. Aceite somente escolhas dentro do conjunto oferecido. O percurso reutiliza vinhetas e temas de mapa entre as fases quando disponíveis. Os momentos sem correspondência são omitidos da fila e aparecem na revisão. Em caso de falha, preserve o pedido para correção ou nova tentativa. [Pesquisa de gameplay](PlayerKit/Sources/PlayerCatalog/GameplayResearch.swift) · [Grafo da campanha](MagicSquareWaves/PlaylistCampaign.swift) · [Editor de playlists](MagicSquareWaves/PlaylistEditor.swift)
+
+Associações incertas são apresentadas antes da playlist, com as sugestões do modelo, outras faixas locais e prévia de até 20 segundos. A aceitação grava a relação do momento com a faixa no armazenamento do álbum. A geração seguinte reutiliza a relação somente se a faixa continuar no álbum. Ao remover o álbum, remova também esse registro. Ao prosseguir sem confirmar uma relação, omita suas ocorrências e informe a quantidade pendente. [Revisão](MagicSquareWaves/PlaylistSuggestionsView.swift) · [Armazenamento](PlayerKit/Sources/PlayerStorage/LibraryStore.swift)
+
+O extrator atual reconhece padrões textuais de mundo, fase e chefe e preserva a ordem encontrada nas fontes. As fontes não são analisadas como áudio ou vídeo. O grafo cria momentos de mapa e transição a partir de heurísticas e os candidatos usam nomes de faixas e dados disponíveis no catálogo. Os momentos sem candidatos continuam disponíveis para escolha manual. O modelo não recebe o texto integral dos guias. Uma seleção exata por nome não comprova o contexto musical, portanto mantenha a revisão do resultado antes de salvar.
+
 ## Áudio e decodificação
 
 SNES e NES/Famicom usam **Game Music Emu 0.6.5**, compilado do código local em `CGME`, com `USE_GME_SPC`, `USE_GME_NSF`, `USE_GME_NSFE` e configuração little-endian. Preserve os avisos e textos de licença da cópia local, incluindo LGPL 2.1 e GPL 2. Os patches em `Music_Emu.cpp` e `Music_Emu.h` dão 64 bits aos contadores de amostras e deixam o fade desativado até configuração explícita. [Seleção de motores](PlayerKit/Sources/CGME/gme_types.h) · [Licença](PlayerKit/Sources/CGME/LICENSE.LGPL-2.1) · [Release do Game Music Emu](https://github.com/libgme/game-music-emu/releases/tag/0.6.5)
@@ -179,7 +199,7 @@ A sessão usa `AVAudioSession.Category.playback` e o bundle declara `UIBackgroun
 
 ### Entregas futuras
 
-- **M1** prevê VGM e VGZ, busca local da Biblioteca, histórico, gerenciamento da fila e playlists em pastas. Valide interrupções de áudio e desconexão de fones em aparelho. Playlists devem guardar IDs estáveis das faixas. Remover uma entrada de playlist preserva a mídia.
+- **M1** prevê VGM e VGZ, busca local da Biblioteca, histórico, gerenciamento da fila e pastas de playlists. Valide interrupções de áudio e desconexão de fones em aparelho. Playlists devem guardar IDs estáveis das faixas. Remover uma entrada de playlist preserva a mídia.
 - **M2** integra Nintendo 64 após a prova de núcleo e do conjunto USF/miniUSF. Registre versões, licenças, consumo e resultados no simulador e no dispositivo.
 - **Catálogo e artes** já têm catálogo e download de pacotes SNES, NES e Wii e capas via SteamGridDB. Cancelamento explícito e download de trilhas em segundo plano seguem como extensões. Preserve a importação compartilhada e a Biblioteca offline ao fazer essas mudanças.
 

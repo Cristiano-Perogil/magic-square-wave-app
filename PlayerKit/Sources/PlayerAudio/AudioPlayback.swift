@@ -18,18 +18,23 @@ public actor AudioPlayback {
     private var sampleRate: Int?
     private var scheduledFrames = 0
     private var scheduledEnd = false
+    private var frameLimit: Int?
     private var event: (@Sendable (Event) -> Void)?
     private var generation = 0
 
     public init() {}
 
     public func start(
-        file: URL, trackIndex: Int = 0, loopEnabled: Bool = true, event: @escaping @Sendable (Event) -> Void
+        file: URL, trackIndex: Int = 0, loopEnabled: Bool = true, maximumDuration: TimeInterval? = nil,
+        event: @escaping @Sendable (Event) -> Void
     ) throws {
         stop()
         do {
             let decoder = try MediaDecoder.open(file, trackIndex: trackIndex)
             decoder.loopEnabled = loopEnabled
+            if let maximumDuration, maximumDuration.isFinite, (0...86_400).contains(maximumDuration) {
+                frameLimit = max(1, Int(maximumDuration * Double(decoder.outputSampleRate)))
+            }
             self.decoder = decoder
             self.event = event
             try prepareIfNeeded(at: decoder.outputSampleRate)
@@ -80,6 +85,7 @@ public actor AudioPlayback {
         event = nil
         scheduledFrames = 0
         scheduledEnd = false
+        frameLimit = nil
     }
 
     private func prepareIfNeeded(at rate: Int) throws {
@@ -108,7 +114,10 @@ public actor AudioPlayback {
         guard let decoder, !scheduledEnd else { return }
         let buffer = buffers[index]
         guard let planes = buffer.floatChannelData else { throw MediaDecodeError.decodeFailed }
-        let frames = try samples.withUnsafeMutableBufferPointer { try decoder.renderFrames(into: $0) }
+        let capacity = frameLimit.map { min(Int(Self.frames), $0 - scheduledFrames) } ?? Int(Self.frames)
+        let frames = try samples.withUnsafeMutableBufferPointer { samples in
+            try decoder.renderFrames(into: UnsafeMutableBufferPointer(rebasing: samples.prefix(capacity * 2)))
+        }
         if frames == 0 {
             guard decoder.ended, scheduledFrames > 0 else { throw MediaDecodeError.decodeFailed }
             // An in-flight loop change can land exactly at the end of the audio already queued.
@@ -124,7 +133,7 @@ public actor AudioPlayback {
         }
         buffer.frameLength = AVAudioFrameCount(max(1, frames))
         scheduledFrames += frames
-        let ended = decoder.ended
+        let ended = decoder.ended || scheduledFrames == frameLimit
         scheduledEnd = ended
         player.scheduleBuffer(buffer, completionCallbackType: ended ? .dataPlayedBack : .dataConsumed) { [weak self] _ in
             Task { await self?.bufferFinished(index, generation: generation, ended: ended) }

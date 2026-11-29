@@ -7,6 +7,7 @@ Magic Square Waves é um player para iPhone dedicado a trilhas de videogames em 
 ## O que o app oferece
 
 - Biblioteca offline organizada por jogo, com as faixas agrupadas por coleção.
+- Playlists editáveis com capas da galeria e seleção por álbum, jogo ou faixa. A criação com IA está em **beta** e usa os jogos instalados, fontes textuais de gameplay e o modelo local da Apple em aparelhos compatíveis.
 - Importação de SPC e AST avulsos e de ZIP com SPC, NSF, NSFE, BRSTM, BNS ou AST pelo app Arquivos. Um ZIP íntegro com faixas inválidas importa as válidas e informa os erros.
 - Loop configurável para todos os consoles, ativado por padrão. O player permanece disponível ao fim da faixa.
 - Miniplayer com pausa, retomada e próxima faixa. A tela Agora Reproduzindo inclui faixa anterior e modo aleatório, com controles de mídia também na tela bloqueada e na Central de Controle.
@@ -36,6 +37,12 @@ swift test --package-path PlayerKit --enable-code-coverage
 ```
 
 Abra PRs de uma branch `feature/…` para `main`. O GitHub exige **Feature branch**, **SwiftLint**, **Dependency review** e **Unit tests**. Os resultados aparecem em Actions e em um comentário no PR aberto. A validação de interface no simulador e os testes com os ZIPs originais do Wii são executados à parte. [Guia da validação no GitHub](.github/CONFIGURACAO.md) · [Testes e amostras](SDD_Player_VGM.md#testes-e-arquivos-de-referência)
+
+## Playlists com IA em beta
+
+Em **Playlists → + → Criar com IA**, descreva a experiência com jogos já presentes na biblioteca. A disponibilidade depende do Foundation Models no aparelho. A pesquisa de guias e do catálogo usa internet e consulta pelo título e plataforma. O modelo opera no dispositivo.
+
+Revise as associações sugeridas, ouça prévias e aceite as faixas desejadas antes de continuar para a edição da playlist. As relações confirmadas ficam salvas por álbum e são removidas junto dele. A ordem e a cobertura dependem das fontes encontradas. A identificação automática das músicas e a cronologia podem ter lacunas ou imprecisões. [Fluxo e limitações](SDD_Player_VGM.md#geração-local)
 
 ## Capas do SteamGridDB
 
