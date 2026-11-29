@@ -1,6 +1,6 @@
 import Foundation
 
-enum ImportError: LocalizedError {
+package enum ImportError: LocalizedError {
     case invalidConfiguration
     case unsupportedFile
     case invalidArchive
@@ -8,37 +8,60 @@ enum ImportError: LocalizedError {
     case limitExceeded
     case noTracks([String])
 
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case .invalidConfiguration: "Os limites de importação estão indisponíveis."
-        case .unsupportedFile: "Selecione um SPC ou um ZIP com faixas SPC."
+        case .unsupportedFile: "Selecione uma faixa compatível ou um pacote ZIP."
         case .invalidArchive: "Não foi possível ler o ZIP. O pacote pode estar corrompido ou protegido."
         case .unsafeArchive: "O ZIP contém um caminho inválido, um link ou outro arquivo compactado."
         case .limitExceeded: "O arquivo excede os limites de importação."
         case let .noTracks(issues):
-            (["Nenhuma faixa SPC válida foi encontrada."] + issues).joined(separator: "\n")
+            (["Nenhuma faixa válida foi encontrada."] + issues).joined(separator: "\n")
         }
     }
 }
 
+public enum ArchiveProfile: String, Sendable {
+    case standard, wii
+}
+
 struct ImportLimits: Decodable {
-    let version: Int
     let archiveBytes: Int
     let expandedBytes: Int
     let entryBytes: Int
     let entries: Int
 
+    fileprivate func isValid(within maximum: Self) -> Bool {
+        (1...maximum.archiveBytes).contains(archiveBytes)
+            && (1...maximum.expandedBytes).contains(expandedBytes)
+            && (1...min(expandedBytes, maximum.entryBytes)).contains(entryBytes)
+            && (1...maximum.entries).contains(entries)
+    }
+}
+
+struct ImportPolicies: Decodable {
+    let version: Int
+    let standard: ImportLimits
+    let wii: ImportLimits
+
+    subscript(profile: ArchiveProfile) -> ImportLimits {
+        switch profile {
+        case .standard: standard
+        case .wii: wii
+        }
+    }
+
     static func load() throws -> Self {
+        let standard = ImportLimits(archiveBytes: 32 << 20, expandedBytes: 64 << 20, entryBytes: 8 << 20, entries: 512)
+        let wii = ImportLimits(
+            archiveBytes: 2_000_000_000, expandedBytes: 4_000_000_000, entryBytes: 32 << 20, entries: 512
+        )
         guard let url = Bundle.module.url(forResource: "ImportLimits", withExtension: "json"),
               let data = try? Data(contentsOf: url),
-              let limits = try? JSONDecoder().decode(Self.self, from: data),
-              limits.version == 1,
-              (1...32 * 1_024 * 1_024).contains(limits.archiveBytes),
-              (1...64 * 1_024 * 1_024).contains(limits.expandedBytes),
-              (1...min(limits.expandedBytes, 8 * 1_024 * 1_024)).contains(limits.entryBytes),
-              (1...512).contains(limits.entries) else {
+              let policies = try? JSONDecoder().decode(Self.self, from: data),
+              policies.version == 2, policies.standard.isValid(within: standard), policies.wii.isValid(within: wii) else {
             throw ImportError.invalidConfiguration
         }
-        return limits
+        return policies
     }
 }

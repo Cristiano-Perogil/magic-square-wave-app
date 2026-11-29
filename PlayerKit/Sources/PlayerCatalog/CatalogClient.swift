@@ -12,6 +12,7 @@ public final class CatalogClient {
     private let transfer = CatalogTransfer()
     private var states: [String: CatalogDownloadState] = [:]
     private var installed: [String: [String]] = [:]
+    @ObservationIgnored private var installedRevision = -1
     @ObservationIgnored private var pendingResume: (id: String, archive: URL, data: Data)?
     @ObservationIgnored private var activeToken: UUID?
 
@@ -53,21 +54,29 @@ public final class CatalogClient {
     }
 
     public func refreshLibraryStatus() async {
-        let revision = libraryRevision
         do {
             let linked = try await library.linkCatalogAlbum(
                 "zophar:/music/nintendo-snes-spc/super-mario-world", toLocalCollection: "Super Mario World (EMU)"
             )
-            let albums = try await library.catalogAlbums()
-            if revision == libraryRevision { installed = albums }
+            applyLibraryStatus(try await library.catalogStatus())
             if linked { libraryRevision += 1 }
         } catch {
             // Library access is retried on the next visit. An import reports its own error.
         }
     }
 
+    func applyLibraryStatus(_ snapshot: CatalogLibraryStatus) {
+        guard snapshot.revision >= installedRevision else { return }
+        installedRevision = snapshot.revision
+        installed = snapshot.albums
+    }
+
     public func state(for game: CatalogGame) -> CatalogDownloadState {
-        if let issues = installed[game.id] { return .available(issues: issues) }
+        if let state = states[game.id], state.isActive { return state }
+        if let issues = installed[game.id] {
+            if game.console == .wii, Self.containsLegacyASTIssue(issues), let state = states[game.id] { return state }
+            return .available(issues: issues)
+        }
         return states[game.id] ?? .ready
     }
 
@@ -82,10 +91,26 @@ public final class CatalogClient {
         begin(album, resumeData: data)
     }
 
+    public func canStart(_ album: CatalogAlbum) -> Bool {
+        guard activeDownload == nil, consoles.contains(album.game.console), album.canDownload else { return false }
+        return switch state(for: album.game) {
+        case .ready, .interrupted: true
+        case let .available(issues): album.game.console == .wii && Self.containsLegacyASTIssue(issues)
+        case .downloading, .importing: false
+        }
+    }
+
+    private static func containsLegacyASTIssue(_ issues: [String]) -> Bool {
+        // Older library records stored the skipped AST entry only as a diagnostic string.
+        let suffix = " — formato ainda indisponível."
+        return issues.contains { issue in
+            issue.hasSuffix(suffix) && issue.dropLast(suffix.count).lowercased().hasSuffix(".ast")
+        }
+    }
+
     private func begin(_ album: CatalogAlbum, resumeData: Data?) {
         let game = album.game
-        guard activeDownload == nil, consoles.contains(game.console), album.canDownload,
-              let archive = album.archive, installed[game.id] == nil else { return }
+        guard canStart(album), let archive = album.archive else { return }
 
         // Keep at most one interrupted transfer and no on-disk catalog cache.
         states.removeAll()
@@ -102,29 +127,37 @@ public final class CatalogClient {
         let game = album.game
         do {
             let file = try await transfer.download(
-                archive, limit: LibraryStore.archiveByteLimit(), resumeData: resumeData
+                archive, limit: LibraryStore.archiveByteLimit(profile: game.console.archiveProfile),
+                resumeData: resumeData, resourceTimeout: game.console.transferTimeout
             ) { [weak self] bytes, expected in
                 Task { @MainActor in self?.updateProgress(id: game.id, token: token, bytes: bytes, expected: expected) }
             }
             defer { try? FileManager.default.removeItem(at: file) }
             states[game.id] = .importing
-            let report = try await library.importCatalogArchive(file, id: game.id, title: game.title, metadata: AlbumMetadata(
+            _ = try await library.importCatalogArchive(file, id: game.id, title: game.title, metadata: AlbumMetadata(
                 title: game.title, releaseDate: album.releaseDate ?? game.year,
                 manufacturer: album.publisher ?? game.developer, platform: game.console.name,
                 alternativeTitle: game.alternativeTitle
-            ))
-            installed[game.id] = report.issues
-            states.removeValue(forKey: game.id)
+            ), profile: game.console.archiveProfile)
             libraryRevision += 1
+            applyLibraryStatus(try await library.catalogStatus())
+            states.removeValue(forKey: game.id)
         } catch let interruption as DownloadInterruption {
             if let data = interruption.resumeData {
                 pendingResume = (game.id, archive, data)
             }
             states[game.id] = .interrupted(
-                message: interruption.underlying.localizedDescription, canResume: interruption.resumeData != nil
+                message: interruption.underlying.localizedDescription, canResume: interruption.resumeData != nil,
+                issues: installed[game.id] ?? []
+            )
+        } catch ImportError.noTracks(let issues) {
+            states[game.id] = .interrupted(
+                message: ImportError.noTracks([]).localizedDescription, canResume: false, issues: issues
             )
         } catch {
-            states[game.id] = .interrupted(message: error.localizedDescription, canResume: false)
+            states[game.id] = .interrupted(
+                message: error.localizedDescription, canResume: false, issues: installed[game.id] ?? []
+            )
         }
     }
 

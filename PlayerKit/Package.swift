@@ -14,15 +14,17 @@ let package = Package(
             cxxSettings: [.define("BLARGG_LITTLE_ENDIAN")]
         ),
         .target(name: "CMiniz", exclude: ["LICENSE"]),
+        .target(name: "CBRSTM", exclude: ["LICENSE"]),
         .target(name: "SPCDecoder", dependencies: ["CGME"]),
+        .target(name: "MediaDecoder", dependencies: ["PlayerDomain", "SPCDecoder", "CBRSTM"]),
         .target(
             name: "PlayerStorage",
-            dependencies: ["PlayerDomain", "SPCDecoder", "CMiniz"],
+            dependencies: ["PlayerDomain", "MediaDecoder", "CMiniz"],
             resources: [.process("Resources")]
         ),
-        .target(name: "PlayerAudio", dependencies: ["SPCDecoder"]),
+        .target(name: "PlayerAudio", dependencies: ["MediaDecoder"]),
         .target(name: "PlayerCatalog", dependencies: ["PlayerStorage"], resources: [.process("Resources")]),
-        .testTarget(name: "PlayerKitTests", dependencies: ["PlayerStorage", "PlayerCatalog", "SPCDecoder", "CMiniz"], exclude: ["Fixtures"]),
+        .testTarget(name: "PlayerKitTests", dependencies: ["PlayerStorage", "PlayerCatalog", "SPCDecoder", "MediaDecoder", "PlayerAudio", "CMiniz"], exclude: ["Fixtures"]),
     ],
     cxxLanguageStandard: .cxx17
 )

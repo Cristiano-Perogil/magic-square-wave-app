@@ -2,14 +2,15 @@
 
 <img src="MagicSquareWaves/Assets.xcassets/AppIcon.appiconset/MoonHeadphones.png" width="96" height="96" alt="Lua crescente verde-água usando fones de ouvido">
 
-Magic Square Waves é um player para iPhone dedicado a trilhas de videogames em formatos de música de console. O app organiza arquivos locais em uma biblioteca, reproduz SPC de Super Nintendo e NSF/NSFE de NES/Famicom e oferece um catálogo para localizar e baixar trilhas públicas do Zophar.
+Magic Square Waves é um player para iPhone dedicado a trilhas de videogames em formatos de música de console. O app organiza arquivos locais em uma biblioteca, reproduz SPC de Super Nintendo, NSF/NSFE de NES/Famicom e BRSTM, BNS e AST de Nintendo Wii e oferece um catálogo para localizar e baixar trilhas públicas do Zophar.
 
 ## O que o app oferece
 
 - Biblioteca offline organizada por jogo, com as faixas agrupadas por coleção.
-- Importação de SPC avulso e de ZIP com SPC, NSF ou NSFE pelo app Arquivos. Um ZIP íntegro com faixas inválidas importa as válidas e informa os erros.
+- Importação de SPC e AST avulsos e de ZIP com SPC, NSF, NSFE, BRSTM, BNS ou AST pelo app Arquivos. Um ZIP íntegro com faixas inválidas importa as válidas e informa os erros.
+- Loop configurável para todos os consoles, ativado por padrão. O player permanece disponível ao fim da faixa.
 - Miniplayer com pausa, retomada e próxima faixa. A tela Agora Reproduzindo inclui faixa anterior e modo aleatório, com controles de mídia também na tela bloqueada e na Central de Controle.
-- Catálogo do Zophar com grade de consoles, busca global e listas paginadas. SNES e NES vêm habilitados. Os downloads mostram progresso e permitem retomar quando o iOS oferece dados de retomada.
+- Catálogo do Zophar com grade de consoles, busca global e busca por console com paginação. SNES, NES e Wii vêm habilitados. O detalhe do álbum permanece aberto ao trocar de aba, sem uma nova consulta ao Zophar.
 - Capas quadradas opcionais do SteamGridDB na biblioteca, no player e nos controles do iOS. A capa salva fica disponível offline.
 - Remoção de faixas e álbuns com confirmação e limpeza da mídia sem referências.
 
@@ -38,11 +39,18 @@ O diretório `Super Mario World (EMU)` é reservado para uma coleção local de 
 
 O catálogo consulta o Zophar para metadados e downloads. A disponibilidade e os termos dos materiais publicados no catálogo são determinados pelo respectivo site.
 
+### Trilhas de Nintendo Wii
+
+Toque em **Baixar** no detalhe do álbum. O app aceita ZIPs Wii de até **2 GB** e verifica o armazenamento antes da transferência e da importação. O detalhe mostra o progresso e, quando o iOS oferece dados de retomada, o mesmo botão continua o download. Se alguma faixa falhar na importação, abra **Avisos de importação** no detalhe para ver o motivo.
+
+O suporte a AST PCM16 foi validado com as 96 faixas AST de *Super Mario Galaxy*. Se você já importou o álbum e recebeu avisos de AST indisponível, use **Baixar** novamente no catálogo para adicionar as faixas que faltavam ao álbum existente. A opção **Loop de faixas** em Configurações também vale para AST. [Super Mario Galaxy no Zophar](https://www.zophar.net/music/nintendo-wii/super-mario-galaxy)
+
 ## Estrutura
 
 - `MagicSquareWaves/`: telas SwiftUI e modelo de apresentação do app.
 - `PlayerKit/Sources/PlayerDomain/`: modelos de domínio.
 - `PlayerKit/Sources/PlayerStorage/`: importação, validação e persistência local.
+- Seleção do motor e decodificação Wii com os pontos de loop originais em `PlayerKit/Sources/MediaDecoder/`.
 - `PlayerKit/Sources/PlayerAudio/`: reprodução de áudio.
 - `PlayerKit/Sources/PlayerCatalog/`: catálogo Zophar e cliente da API de capas do SteamGridDB.
 - `PlayerKit/Tests/` e `PlayerUITests/`: testes do pacote e da interface.

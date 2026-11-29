@@ -1,7 +1,15 @@
 {
-  "version": 1,
-  "archiveBytes": 33554432,
-  "expandedBytes": 67108864,
-  "entryBytes": 8388608,
-  "entries": 512
+  "version": 2,
+  "standard": {
+    "archiveBytes": 33554432,
+    "expandedBytes": 67108864,
+    "entryBytes": 8388608,
+    "entries": 512
+  },
+  "wii": {
+    "archiveBytes": 2000000000,
+    "expandedBytes": 4000000000,
+    "entryBytes": 33554432,
+    "entries": 512
+  }
 }

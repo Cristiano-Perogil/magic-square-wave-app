@@ -1,7 +1,8 @@
 import Foundation
+import PlayerStorage
 
 public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case snes, nes, megaDrive, masterSystem, nintendo64
+    case snes, nes, megaDrive, masterSystem, nintendo64, wii
 
     public var id: String { rawValue }
 
@@ -12,6 +13,7 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         case .megaDrive: "Mega Drive / Genesis"
         case .masterSystem: "Master System"
         case .nintendo64: "Nintendo 64"
+        case .wii: "Nintendo Wii"
         }
     }
 
@@ -22,6 +24,7 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         case .megaDrive: "gamecontroller"
         case .masterSystem: "rectangle.split.2x1.fill"
         case .nintendo64: "cube.fill"
+        case .wii: "figure.tennis"
         }
     }
 
@@ -31,10 +34,19 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         case .nes: "NSF / NSFE"
         case .megaDrive, .masterSystem: "VGM / VGZ"
         case .nintendo64: "USF"
+        case .wii: "BRSTM / BNS / AST"
         }
     }
 
-    public var canImport: Bool { self == .snes || self == .nes }
+    public var canImport: Bool {
+        switch self {
+        case .snes, .nes, .wii: true
+        case .megaDrive, .masterSystem, .nintendo64: false
+        }
+    }
+
+    var archiveProfile: ArchiveProfile { self == .wii ? .wii : .standard }
+    var transferTimeout: TimeInterval { self == .wii ? 15 * 60 : 120 }
 
     var sourcePath: String {
         switch self {
@@ -43,6 +55,7 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         case .megaDrive: "sega-mega-drive-genesis"
         case .masterSystem: "sega-master-system-vgm"
         case .nintendo64: "nintendo-64-usf"
+        case .wii: "nintendo-wii"
         }
     }
 
@@ -53,6 +66,7 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         case .megaDrive: "8"
         case .masterSystem: "7"
         case .nintendo64: "10"
+        case .wii: "14"
         }
     }
 }
@@ -97,7 +111,14 @@ public enum CatalogDownloadState: Equatable, Sendable {
     case downloading(bytes: Int64, expected: Int64?)
     case importing
     case available(issues: [String])
-    case interrupted(message: String, canResume: Bool)
+    case interrupted(message: String, canResume: Bool, issues: [String] = [])
+
+    public var issues: [String] {
+        switch self {
+        case let .available(issues), let .interrupted(_, _, issues): issues
+        case .ready, .downloading, .importing: []
+        }
+    }
 
     public var isActive: Bool {
         switch self {
@@ -136,7 +157,9 @@ struct CatalogConfiguration: Decodable {
     }
 
     static func parse(_ data: Data) throws -> [CatalogConsole] {
-        guard let config = try? JSONDecoder().decode(Self.self, from: data),
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(object.keys) == ["version", "consoles"],
+              let config = try? JSONDecoder().decode(Self.self, from: data),
               config.version == 1,
               config.consoles.keys.allSatisfy({ CatalogConsole(rawValue: $0) != nil }) else {
             throw CatalogError.invalidConfiguration

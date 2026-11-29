@@ -9,10 +9,11 @@ struct ContentView: View {
     let catalog: CatalogClient
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
+    @ScaledMetric(relativeTo: .subheadline) private var trackNumberWidth: CGFloat = 32
     @AccessibilityFocusState private var focusMiniPlayer: Bool
     @State private var showingImporter = false
     @State private var showingPlayer = false
-    @State private var pendingRemoval: [Track] = []
+    @State private var pendingRemoval: PlayerViewModel.Removal?
     @State private var libraryPath: [String] = []
 
     var body: some View {
@@ -27,7 +28,7 @@ struct ContentView: View {
                 CatalogView(catalog: catalog)
             }
             Tab("Configurações", systemImage: "gearshape") {
-                ArtworkSettingsView(model: model)
+                SettingsView(model: model)
             }
         }
         .modifier(MiniPlayerAccessory(isEnabled: model.playerTrack != nil) {
@@ -38,7 +39,11 @@ struct ContentView: View {
         .tint(.mint)
         .fileImporter(
             isPresented: $showingImporter,
-            allowedContentTypes: [UTType(importedAs: "dev.magic-square-waves.spc", conformingTo: .data), .zip],
+            allowedContentTypes: [
+                UTType(importedAs: "dev.magic-square-waves.spc", conformingTo: .data),
+                UTType(importedAs: "dev.magic-square-waves.ast", conformingTo: .data),
+                .zip,
+            ],
             allowsMultipleSelection: true
         ) { result in
             Task { await model.importFiles(result) }
@@ -85,23 +90,22 @@ struct ContentView: View {
             }
         }
         .alert("Remover da biblioteca?", isPresented: Binding(
-            get: { !pendingRemoval.isEmpty },
-            set: { if !$0 { pendingRemoval = [] } }
-        ), presenting: pendingRemoval) { tracks in
+            get: { pendingRemoval != nil },
+            set: { if !$0 { pendingRemoval = nil } }
+        ), presenting: pendingRemoval) { removal in
             Button("Remover", role: .destructive) {
-                pendingRemoval = []
+                pendingRemoval = nil
                 Task {
-                    await model.remove(tracks)
+                    await model.remove(removal)
                     await catalog.refreshLibraryStatus()
                 }
             }
-            Button("Cancelar", role: .cancel) { pendingRemoval = [] }
+            Button("Cancelar", role: .cancel) { pendingRemoval = nil }
         } message: { _ in
-            Text("As faixas selecionadas serão removidas do dispositivo.")
+            Text("A remoção será aplicada ao álbum selecionado.")
         }
         .task {
-            await model.load()
-            await catalog.refreshLibraryStatus()
+            await model.load(prepareCatalog: catalog.refreshLibraryStatus)
         }
         .task(id: catalog.libraryRevision) {
             if catalog.libraryRevision > 0 { await model.refreshFromCatalog() }
@@ -148,14 +152,20 @@ struct ContentView: View {
                 } else {
                     ScrollView {
                         LazyVGrid(
-                            columns: [GridItem(typeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 142), spacing: 16)],
+                            columns: [
+                                GridItem(
+                                    typeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 142),
+                                    spacing: 16,
+                                    alignment: .topLeading
+                                )
+                            ],
                             alignment: .leading,
                             spacing: 24
                         ) {
                             ForEach(model.games) { game in
                                 NavigationLink(value: game.id) { gameCard(game) }
                                     .buttonStyle(.plain)
-                                    .accessibilityIdentifier("game-\(game.id)")
+                                    .accessibilityIdentifier("album-\(game.id)")
                             }
                         }
                         .padding(16)
@@ -184,27 +194,52 @@ struct ContentView: View {
 
     private func gameCard(_ game: PlayerViewModel.Game) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            AlbumCover(url: game.tracks.lazy.compactMap { model.artworkURL(for: $0) }.first)
+            AlbumCover(url: model.artworkURL(forAlbumID: game.id))
                 .aspectRatio(1, contentMode: .fit)
+            ZStack(alignment: .topLeading) {
+                gameCardText(game, reservesSpace: true)
+                    .hidden()
+                    .accessibilityHidden(true)
+                gameCardText(game, reservesSpace: false)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func gameCardText(_ game: PlayerViewModel.Game, reservesSpace: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
             Text(game.name)
                 .font(.headline)
-                .multilineTextAlignment(.leading)
-            Text(game.tracks.count == 1 ? "1 faixa" : "\(game.tracks.count) faixas")
+                .lineLimit(2, reservesSpace: reservesSpace)
+            Text("\(game.platform) · \(game.tracks.count == 1 ? "1 faixa" : "\(game.tracks.count) faixas")")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .lineLimit(2, reservesSpace: reservesSpace)
         }
-        .accessibilityElement(children: .combine)
     }
 
     private func gameDetail(_ game: PlayerViewModel.Game) -> some View {
         let metadata = [game.metadata?.releaseDate, game.metadata?.manufacturer, game.metadata?.platform]
             .compactMap { $0 }
-        let platform = game.tracks.first?.storageName.hasSuffix(".spc") == true ? "Super Nintendo" : "NES / Famicom"
+        let platform = game.platform
+        let isShuffling = model.isShuffling(game)
+        let canPauseShuffle = isShuffling && model.isPlaying
+        let shuffleAction: LocalizedStringKey = if canPauseShuffle {
+            "Pausar reprodução aleatória"
+        } else if isShuffling, model.didFinishPlayback {
+            "Reiniciar reprodução aleatória"
+        } else if isShuffling {
+            "Retomar reprodução aleatória"
+        } else {
+            "Reproduzir aleatoriamente"
+        }
 
         return List {
             Section {
                 VStack(spacing: 12) {
-                    AlbumCover(url: game.tracks.lazy.compactMap { model.artworkURL(for: $0) }.first)
+                    AlbumCover(url: model.artworkURL(forAlbumID: game.id))
                         .aspectRatio(1, contentMode: .fit)
                         .frame(maxWidth: 240)
                     Text(game.name)
@@ -216,54 +251,51 @@ struct ContentView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical)
-                Button {
-                    Task { await model.setShuffle(true, tracks: game.tracks) }
-                } label: {
-                    Label("Reproduzir aleatoriamente", systemImage: "shuffle")
-                }
-            }
-            ForEach(collections(for: game), id: \.name) { collection in
-                Section {
-                    ForEach(collection.tracks) { track in
-                        Button {
-                            Task { await model.play(track) }
-                        } label: {
-                            HStack(spacing: 14) {
-                                let selected = model.selection == track
-                                Image(systemName: selected && model.isPlaying ? "waveform" : "music.note")
-                                    .frame(width: 24)
-                                    .foregroundStyle(.mint)
-                                    .accessibilityHidden(true)
-                                Text(track.title)
-                                    .foregroundStyle(.primary)
-                                Spacer(minLength: 0)
-                            }
+                HStack {
+                    Spacer(minLength: 0)
+                    Button {
+                        Task { await model.toggleAlbumShuffle(game) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: canPauseShuffle ? "pause.fill" : "play.fill")
+                                .frame(width: 20)
+                            Image(systemName: "shuffle")
                         }
-                        .swipeActions {
-                            Button("Remover", systemImage: "trash", role: .destructive) {
-                                pendingRemoval = [track]
-                            }
-                        }
-                        .accessibilityIdentifier("track-\(track.sourceName)")
-                        .accessibilityValue(model.selection == track && model.isPlaying ? "Reproduzindo" : "")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
                     }
+                    .buttonStyle(.glassProminent)
+                    .tint(.mint)
+                    .accessibilityLabel(shuffleAction)
+                    .accessibilityValue(isShuffling ? playbackStatus : "")
+                    .accessibilityIdentifier("album-shuffle-transport")
+                    Spacer(minLength: 0)
+                }
+                .listRowSeparator(.hidden)
+            }
+            Section {
+                ForEach(Array(game.tracks.enumerated()), id: \.element.id) { index, track in
+                    albumTrackRow(track, number: index + 1, albumID: game.id)
                 }
             }
         }
+        .listStyle(.plain)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if model.hasArtworkKey, let track = game.tracks.first,
-                       model.artworkURL(for: track) == nil, track.game != "Sem jogo identificado" {
-                        let searching = model.isLookingUpArtwork(for: track)
+                    if model.hasArtworkKey, model.artworkURL(forAlbumID: game.id) == nil,
+                       game.name != "Sem jogo identificado" {
+                        let searching = model.isLookingUpArtwork(forAlbumID: game.id)
                         Button(searching ? "Buscando capa…" : "Buscar capa", systemImage: "photo") {
-                            Task { await model.findArtwork(for: track) }
+                            Task { await model.findArtwork(forAlbumID: game.id) }
                         }
                         .disabled(searching)
                     }
                     Button(role: .destructive) {
-                        pendingRemoval = game.tracks
+                        pendingRemoval = .init(albumID: game.id, trackID: nil)
                     } label: {
                         Label {
                             Text("Remover álbum")
@@ -283,9 +315,46 @@ struct ContentView: View {
         }
     }
 
-    private func collections(for game: PlayerViewModel.Game) -> [(name: String?, tracks: [Track])] {
-        Dictionary(grouping: game.tracks, by: \.collection).map { ($0.key, $0.value) }
-            .sorted { ($0.name ?? "").localizedStandardCompare($1.name ?? "") == .orderedAscending }
+    private func albumTrackRow(_ track: Track, number: Int, albumID: String) -> some View {
+        let isCurrent = model.playingAlbumID == albumID && model.playerTrack?.id == track.id
+        let numberWidth = trackNumberWidth
+        return Button {
+            Task { await model.play(track, in: albumID) }
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if isCurrent {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(.mint)
+                    } else {
+                        Text(number, format: .number)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.subheadline)
+                .frame(width: numberWidth, alignment: .trailing)
+                .accessibilityHidden(true)
+                Text(track.title)
+                    .foregroundStyle(isCurrent ? Color.mint : Color.primary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .swipeActions {
+            Button("Remover", systemImage: "trash", role: .destructive) {
+                pendingRemoval = .init(albumID: albumID, trackID: track.id)
+            }
+        }
+        .accessibilityLabel("Faixa \(number), \(track.title)")
+        .accessibilityValue(isCurrent ? playbackStatus : "")
+        .accessibilityIdentifier("track-\(track.sourceName)")
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + numberWidth + 12 }
+    }
+
+    private var playbackStatus: LocalizedStringKey {
+        if model.didFinishPlayback { return "Concluída" }
+        return model.isPlaying ? "Reproduzindo" : "Pausada"
     }
 
     private func miniPlayer(_ track: Track) -> some View {
@@ -294,12 +363,14 @@ struct ContentView: View {
                 showingPlayer = true
             } label: {
                 HStack(spacing: 10) {
-                    AlbumCover(url: model.artworkURL(for: track), cornerRadius: 6)
+                    AlbumCover(url: model.currentArtworkURL, cornerRadius: 6)
                         .frame(width: 38, height: 38)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(track.title).font(.subheadline.weight(.semibold))
+                        Text(track.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.mint)
                         if !typeSize.isAccessibilitySize {
-                            Text(track.game).font(.caption).foregroundStyle(.secondary)
+                            Text(model.currentAlbumTitle).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
@@ -309,7 +380,7 @@ struct ContentView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Agora reproduzindo, \(track.title), \(track.game)")
+            .accessibilityLabel("Agora reproduzindo, \(track.title), \(model.currentAlbumTitle)")
             .accessibilityIdentifier("open-now-playing")
             .accessibilityFocused($focusMiniPlayer)
 

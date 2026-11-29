@@ -1,6 +1,31 @@
+import CryptoKit
 import XCTest
 
 final class PlaybackTests: XCTestCase {
+    @MainActor
+    func testAlbumShuffleButtonPausesAndResumesTheSameTrack() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        let game = seedAlbum(in: app)
+        XCTAssertTrue(game.waitForExistence(timeout: 25))
+        game.tap()
+        let shuffle = app.buttons["album-shuffle-transport"]
+        XCTAssertTrue(shuffle.wait(for: \.label, toEqual: "Reproduzir aleatoriamente", timeout: 10))
+        shuffle.tap()
+        XCTAssertTrue(shuffle.wait(for: \.label, toEqual: "Pausar reprodução aleatória", timeout: 10))
+
+        let miniPlayer = app.buttons["open-now-playing"]
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10))
+        let playingTrack = miniPlayer.label
+        shuffle.tap()
+        XCTAssertTrue(shuffle.wait(for: \.label, toEqual: "Retomar reprodução aleatória", timeout: 10))
+        shuffle.tap()
+        XCTAssertTrue(shuffle.wait(for: \.label, toEqual: "Pausar reprodução aleatória", timeout: 10))
+        XCTAssertEqual(miniPlayer.label, playingTrack)
+    }
+
     @MainActor
     func testMiniPlayerStaysVisibleWhilePaused() throws {
         continueAfterFailure = false
@@ -9,7 +34,7 @@ final class PlaybackTests: XCTestCase {
 
         let miniPlayer = app.buttons["open-now-playing"]
         XCTAssertFalse(miniPlayer.waitForExistence(timeout: 5))
-        let game = app.buttons["game-Super Mario World"]
+        let game = seedAlbum(in: app)
         XCTAssertTrue(game.waitForExistence(timeout: 25))
         game.tap()
         let track = app.buttons["track-11a Overworld.spc"]
@@ -51,5 +76,44 @@ final class PlaybackTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Remover da biblioteca?"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Remover"].isHittable)
         XCTAssertTrue(app.buttons["Cancelar"].isHittable)
+    }
+
+    @MainActor
+    func testFiniteWiiTrackKeepsPlayerOpenAndCanBeReplayed() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        let game = album(in: app, catalogID: "test:/finite-wii")
+        try XCTSkipUnless(game.waitForExistence(timeout: 5), "Requires the synthetic finite Wii album.")
+        game.tap()
+        let track = app.buttons["track-Teste de fim.bns"]
+        XCTAssertTrue(track.waitForExistence(timeout: 10))
+        track.tap()
+
+        let miniPlayer = app.buttons["open-now-playing"]
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 12))
+        miniPlayer.tap()
+        let play = app.buttons["now-playing-transport"]
+        XCTAssertTrue(play.wait(for: \.label, toEqual: "Reproduzir", timeout: 12))
+        XCTAssertTrue(app.buttons["close-now-playing"].isHittable)
+
+        play.tap()
+        XCTAssertTrue(play.wait(for: \.label, toEqual: "Pausar", timeout: 5))
+        XCTAssertTrue(play.wait(for: \.label, toEqual: "Reproduzir", timeout: 12))
+        app.buttons["close-now-playing"].tap()
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10))
+        XCTAssertEqual(track.value as? String, "Concluída")
+    }
+
+    @MainActor
+    private func seedAlbum(in app: XCUIApplication) -> XCUIElement {
+        album(in: app, catalogID: "zophar:/music/nintendo-snes-spc/super-mario-world")
+    }
+
+    @MainActor
+    private func album(in app: XCUIApplication, catalogID: String) -> XCUIElement {
+        let hash = SHA256.hash(data: Data(catalogID.utf8)).map { String(format: "%02x", $0) }.joined()
+        return app.buttons["album-\(hash)"]
     }
 }

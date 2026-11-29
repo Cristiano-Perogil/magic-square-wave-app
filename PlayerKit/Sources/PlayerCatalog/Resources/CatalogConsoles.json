@@ -5,6 +5,7 @@
     "nes": true,
     "megaDrive": false,
     "masterSystem": false,
-    "nintendo64": false
+    "nintendo64": false,
+    "wii": true
   }
 }

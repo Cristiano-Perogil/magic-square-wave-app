@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import PlayerDomain
-import SPCDecoder
+import MediaDecoder
 import SwiftData
 
 enum LibrarySchema: VersionedSchema {
@@ -48,9 +48,35 @@ enum CatalogLibrarySchema: VersionedSchema {
     }
 }
 
+enum AlbumLibrarySchema: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(1, 2, 0) }
+    static var models: [any PersistentModel.Type] {
+        [LibrarySchema.TrackRecord.self, CatalogLibrarySchema.CatalogRecord.self, ExcludedTracks.self]
+    }
+
+    @Model
+    final class ExcludedTracks {
+        @Attribute(.unique) var externalID: String
+        var trackIDs: [String]
+
+        init(externalID: String, trackIDs: [String]) {
+            self.externalID = externalID
+            self.trackIDs = trackIDs
+        }
+    }
+}
+
 enum LibraryMigrations: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [LibrarySchema.self, CatalogLibrarySchema.self] }
-    static var stages: [MigrationStage] { [.lightweight(fromVersion: LibrarySchema.self, toVersion: CatalogLibrarySchema.self)] }
+    static var schemas: [any VersionedSchema.Type] {
+        [LibrarySchema.self, CatalogLibrarySchema.self, AlbumLibrarySchema.self]
+    }
+
+    static var stages: [MigrationStage] {
+        [
+            .lightweight(fromVersion: LibrarySchema.self, toVersion: CatalogLibrarySchema.self),
+            .lightweight(fromVersion: CatalogLibrarySchema.self, toVersion: AlbumLibrarySchema.self),
+        ]
+    }
 }
 
 public struct LibraryArtworkAlbum: Equatable, Identifiable, Sendable {
@@ -59,11 +85,18 @@ public struct LibraryArtworkAlbum: Equatable, Identifiable, Sendable {
     public let alternativeTitle: String?
     public let releaseDate: String?
     public let platform: String
+    public let metadata: AlbumMetadata?
     public let trackIDs: Set<String>
     public let imageURL: URL?
 }
 
+public struct CatalogLibraryStatus: Sendable {
+    public let revision: Int
+    public let albums: [String: [String]]
+}
+
 public struct LibrarySnapshot: Sendable {
+    public let revision: Int
     public let tracks: [Track]
     public let metadata: [String: AlbumMetadata]
     public let artworkAlbums: [LibraryArtworkAlbum]
@@ -72,12 +105,14 @@ public struct LibrarySnapshot: Sendable {
 public actor LibraryStore {
     private typealias TrackRecord = LibrarySchema.TrackRecord
     private typealias CatalogRecord = CatalogLibrarySchema.CatalogRecord
+    private typealias ExcludedTracks = AlbumLibrarySchema.ExcludedTracks
 
     private let root: URL
     private var media: URL { root.appending(path: "Tracks", directoryHint: .isDirectory) }
     private var staging: URL { root.appending(path: "Staging", directoryHint: .isDirectory) }
     private var artwork: URL { root.appending(path: "Artwork", directoryHint: .isDirectory) }
     private var container: ModelContainer?
+    private var revision = 0
 
     public init(root: URL = .applicationSupportDirectory.appending(path: "MagicSquareWaves")) {
         self.root = root
@@ -90,15 +125,50 @@ public actor LibraryStore {
 
     public func snapshot() throws -> LibrarySnapshot {
         let tracks = try tracks()
-        return try LibrarySnapshot(tracks: tracks, metadata: metadataByTrackID(), artworkAlbums: artworkAlbums(for: tracks))
+        return try LibrarySnapshot(
+            revision: revision, tracks: tracks, metadata: metadataByTrackID(), artworkAlbums: artworkAlbums(for: tracks)
+        )
+    }
+
+    public func remove(albumID: String, trackID: String? = nil) throws {
+        let context = try makeContext()
+        context.autosaveEnabled = false
+        let albums = try artworkAlbums(for: tracks(), in: context)
+        guard let album = albums.first(where: { $0.id == albumID }) else { return }
+        let ids = trackID.map { album.trackIDs.intersection([$0]) } ?? album.trackIDs
+        guard !ids.isEmpty else { return }
+
+        let otherReferences = albums.filter { $0.id != albumID }.flatMap(\.trackIDs)
+        var metadataFiles: [URL] = []
+        if let record = try context.fetch(FetchDescriptor<CatalogRecord>())
+            .first(where: { Self.digest($0.externalID) == albumID }) {
+            let exclusions = try exclusions(in: context)
+            if album.trackIDs == ids {
+                metadataFiles.append(delete(record, exclusions: exclusions, in: context))
+            } else {
+                // Keep the archive's expected membership so the catalog can restore a partial album.
+                let excluded = exclusions[record.externalID]
+                let excludedIDs = Set(excluded?.trackIDs ?? []).union(ids).sorted()
+                if let excluded {
+                    excluded.trackIDs = excludedIDs
+                } else {
+                    context.insert(ExcludedTracks(externalID: record.externalID, trackIDs: excludedIDs))
+                }
+            }
+        }
+        try removeTracks(ids: ids.subtracting(otherReferences), metadataFiles: metadataFiles, in: context)
     }
 
     public func removeTracks(ids: Set<String>) throws {
         let context = try makeContext()
         context.autosaveEnabled = false
+        try removeTracks(ids: ids, in: context)
+    }
+
+    private func removeTracks(ids: Set<String>, metadataFiles: [URL] = [], in context: ModelContext) throws {
         let records = try context.fetch(FetchDescriptor<TrackRecord>())
         let removed = records.filter { ids.contains($0.digest) }
-        guard !removed.isEmpty else { return }
+        guard !removed.isEmpty || context.hasChanges else { return }
         let remaining = records.filter { !ids.contains($0.digest) }
         let remainingFiles = Set(remaining.map { $0.track.storageName })
         let remainingTrackIDs = Set(remaining.map(\.digest))
@@ -106,7 +176,7 @@ public actor LibraryStore {
         let trash = root.appending(path: "PendingRemoval", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
         var moved: [(URL, URL)] = []
-        var metadataFiles: [URL] = []
+        var metadataFiles = metadataFiles
         do {
             for name in files {
                 let source = media.appending(path: name)
@@ -116,12 +186,11 @@ public actor LibraryStore {
                 moved.append((source, destination))
             }
             for record in removed { context.delete(record) }
+            let exclusions = try exclusions(in: context)
             for record in try context.fetch(FetchDescriptor<CatalogRecord>()) {
-                let albumIDs = Set(record.trackIDs)
+                let albumIDs = Set(record.trackIDs).subtracting(exclusions[record.externalID]?.trackIDs ?? [])
                 if !albumIDs.isDisjoint(with: ids), albumIDs.isDisjoint(with: remainingTrackIDs) {
-                    let key = Self.digest(record.externalID)
-                    metadataFiles.append(root.appending(path: "AlbumMetadata").appending(path: key + ".json"))
-                    context.delete(record)
+                    metadataFiles.append(delete(record, exclusions: exclusions, in: context))
                 }
             }
             try context.save()
@@ -132,6 +201,7 @@ public actor LibraryStore {
             }
             throw error
         }
+        revision += 1
         for (_, destination) in moved { try FileManager.default.removeItem(at: destination) }
         for file in metadataFiles where FileManager.default.fileExists(atPath: file.path) {
             try FileManager.default.removeItem(at: file)
@@ -149,16 +219,14 @@ public actor LibraryStore {
         media.appending(path: track.storageName, directoryHint: .notDirectory)
     }
 
-    public static func archiveByteLimit() throws -> Int {
-        try ImportLimits.load().archiveBytes
+    public static func archiveByteLimit(profile: ArchiveProfile = .standard) throws -> Int {
+        try ImportPolicies.load()[profile].archiveBytes
     }
 
-    public func importCatalogArchive(_ url: URL, id: String, title: String, metadata: AlbumMetadata? = nil) throws -> ImportReport {
-        let limits = try ImportLimits.load()
-        let archive = try ZIPTracks(data: stage(url, limit: limits.archiveBytes), limits: limits)
-        let report = try importEntries(
-            archive.tracks, collection: Self.displayName(title), issues: archive.issues, catalogID: id
-        )
+    public func importCatalogArchive(
+        _ url: URL, id: String, title: String, metadata: AlbumMetadata? = nil, profile: ArchiveProfile? = nil
+    ) throws -> ImportReport {
+        let report = try importArchive(url, collection: Self.displayName(title), catalogID: id, profile: profile)
         if let metadata {
             do {
                 let folder = root.appending(path: "AlbumMetadata", directoryHint: .isDirectory)
@@ -166,8 +234,13 @@ public actor LibraryStore {
                 let key = Self.digest(id)
                 try JSONEncoder().encode(metadata).write(to: folder.appending(path: key + ".json"), options: .atomic)
             } catch {
-                return ImportReport(added: report.added, duplicates: report.duplicates,
-                                    issues: report.issues + ["Não foi possível salvar os metadados do álbum."])
+                let issues = report.issues + ["Não foi possível salvar os metadados do álbum."]
+                let context = try? makeContext()
+                if let context, let record = try? catalogRecord(id, in: context) {
+                    record.issues = issues
+                    try? context.save()
+                }
+                return ImportReport(added: report.added, duplicates: report.duplicates, issues: issues)
             }
         }
         return report
@@ -176,21 +249,33 @@ public actor LibraryStore {
     public func metadataByTrackID() throws -> [String: AlbumMetadata] {
         let context = try makeContext()
         var result: [String: AlbumMetadata] = [:]
-        for record in try context.fetch(FetchDescriptor<CatalogRecord>()) {
+        let exclusions = try exclusions(in: context)
+        let records = try context.fetch(FetchDescriptor<CatalogRecord>(sortBy: [SortDescriptor(\.externalID)]))
+        for record in records {
             guard let metadata = albumMetadata(for: record.externalID) else { continue }
-            for id in record.trackIDs { result[id] = metadata }
+            for id in Set(record.trackIDs).subtracting(exclusions[record.externalID]?.trackIDs ?? []) {
+                if result[id] == nil { result[id] = metadata }
+            }
         }
         return result
     }
 
     public func artworkAlbums(for tracks: [Track]) throws -> [LibraryArtworkAlbum] {
-        var unassigned = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
-        let records = try makeContext().fetch(FetchDescriptor<CatalogRecord>(
-            sortBy: [SortDescriptor(\.externalID)]
-        ))
+        try artworkAlbums(for: tracks, in: makeContext())
+    }
+
+    private func artworkAlbums(for tracks: [Track], in context: ModelContext) throws -> [LibraryArtworkAlbum] {
+        let tracksByID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+        var unassigned = tracksByID
+        let exclusions = try exclusions(in: context)
+        let records = try context.fetch(FetchDescriptor<CatalogRecord>(sortBy: [SortDescriptor(\.externalID)]))
         var albums: [LibraryArtworkAlbum] = []
         for record in records {
-            let members = record.trackIDs.compactMap { unassigned.removeValue(forKey: $0) }
+            let excluded = Set(exclusions[record.externalID]?.trackIDs ?? [])
+            let members = record.trackIDs.compactMap { id -> Track? in
+                unassigned.removeValue(forKey: id)
+                return excluded.contains(id) ? nil : tracksByID[id]
+            }
             guard let track = members.first else { continue }
             let metadata = albumMetadata(for: record.externalID)
             albums.append(artworkAlbum(
@@ -215,11 +300,11 @@ public actor LibraryStore {
 
     private func artworkAlbum(id: String, title: String, metadata: AlbumMetadata?, tracks: [Track]) -> LibraryArtworkAlbum {
         let url = artwork.appending(path: id + ".jpg")
-        let platform = tracks.first?.storageName.hasSuffix(".spc") == true ? "SNES" : "NES"
+        let platform = tracks.first?.format.platform ?? PlayableFormat.spc.platform
         return LibraryArtworkAlbum(
             id: id, title: title, alternativeTitle: metadata?.alternativeTitle,
             releaseDate: metadata?.releaseDate, platform: metadata?.platform ?? platform,
-            trackIDs: Set(tracks.map(\.id)),
+            metadata: metadata, trackIDs: Set(tracks.map(\.id)),
             imageURL: FileManager.default.fileExists(atPath: url.path) ? url : nil
         )
     }
@@ -231,7 +316,7 @@ public actor LibraryStore {
     }
 
     private static func localArtworkIdentity(_ track: Track) -> String {
-        let platform = track.storageName.hasSuffix(".spc") ? "snes" : "nes"
+        let platform = track.format.platformKey
         let parts = [platform, track.game, track.collection ?? ""]
         return "local:" + parts.map { "\($0.utf8.count):\($0)" }.joined()
     }
@@ -243,43 +328,48 @@ public actor LibraryStore {
     public func catalogAlbums() throws -> [String: [String]] {
         let context = try makeContext()
         let trackRecords = try context.fetch(FetchDescriptor<TrackRecord>())
-        let stored = Set(trackRecords.map(\.digest))
         let recordsByID = Dictionary(uniqueKeysWithValues: trackRecords.map { ($0.digest, $0) })
         let records = try context.fetch(FetchDescriptor<CatalogRecord>())
+        let exclusions = try exclusions(in: context)
         return Dictionary(uniqueKeysWithValues: records.filter { record in
-            !record.trackIDs.isEmpty && record.trackIDs.allSatisfy { id in
-                stored.contains(id) && recordsByID[id].map { FileManager.default.fileExists(atPath: mediaURL(for: $0.track).path) } == true
+            !record.trackIDs.isEmpty && exclusions[record.externalID] == nil && record.trackIDs.allSatisfy { id in
+                guard let track = recordsByID[id]?.track else { return false }
+                return FileManager.default.fileExists(atPath: mediaURL(for: track).path)
             }
         }.map { ($0.externalID, $0.issues) })
+    }
+
+    public func catalogStatus() throws -> CatalogLibraryStatus {
+        try CatalogLibraryStatus(revision: revision, albums: catalogAlbums())
     }
 
     @discardableResult
     public func linkCatalogAlbum(_ id: String, toLocalCollection collection: String) throws -> Bool {
         let context = try makeContext()
         guard try catalogRecord(id, in: context) == nil else { return false }
+        let claimed = Set(try context.fetch(FetchDescriptor<CatalogRecord>()).flatMap(\.trackIDs))
         let descriptor = FetchDescriptor<TrackRecord>(predicate: #Predicate { $0.collection == collection })
         let ids = try context.fetch(descriptor).filter {
-            FileManager.default.fileExists(atPath: mediaURL(for: $0.track).path)
+            !claimed.contains($0.digest) && FileManager.default.fileExists(atPath: mediaURL(for: $0.track).path)
         }.map(\.digest)
         guard !ids.isEmpty else { return false }
         context.insert(CatalogRecord(externalID: id, trackIDs: ids, issues: []))
         try context.save()
+        revision += 1
         return true
     }
 
     public func importFile(_ url: URL) throws -> ImportReport {
-        let limits = try ImportLimits.load()
-        switch url.pathExtension.lowercased() {
-        case "spc", "nsf", "nsfe":
-            let data = try stage(url, limit: SPCDecoder.maximumFileSize)
-            let candidates = try prepare(data, name: url.lastPathComponent, collection: nil)
-            return try commit(candidates, issues: [])
-        case "zip":
-            let archive = try ZIPTracks(data: stage(url, limit: limits.archiveBytes), limits: limits)
+        let ext = url.pathExtension.lowercased()
+        if ext == "zip" {
             let collection = Self.displayName(url.deletingPathExtension().lastPathComponent)
-            return try importEntries(archive.tracks, collection: collection, issues: archive.issues)
-        default:
-            throw ImportError.unsupportedFile
+            return try importArchive(url, collection: collection)
+        }
+        guard let format = PlayableFormat(rawValue: ext) else { throw ImportError.unsupportedFile }
+        return try withStagedFile(url, limit: MediaDecoder.maximumFileSize(for: format)) { staged in
+            let data = try Data(contentsOf: staged, options: .alwaysMapped)
+            let candidates = try prepare(data, file: staged, name: url.lastPathComponent, collection: nil)
+            return try commit(candidates, issues: [])
         }
     }
 
@@ -290,18 +380,27 @@ public actor LibraryStore {
         let urls = try FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
         )
-        let entries = try urls
-            .filter { $0.pathExtension.lowercased() == "spc" }
+        let entries = urls.filter { $0.pathExtension.lowercased() == "spc" }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .map { ZIPTracks.Entry(name: $0.lastPathComponent, data: try Data(contentsOf: $0)) }
-        let result = try importEntries(entries, collection: folder.lastPathComponent, issues: [])
+        var candidates: [Candidate] = []
+        var issues: [String] = []
+        for file in entries {
+            let data = try Data(contentsOf: file, options: .alwaysMapped)
+            do {
+                candidates += try prepare(data, file: file, name: file.lastPathComponent, collection: folder.lastPathComponent)
+            } catch {
+                issues.append("\(Self.displayName(file.lastPathComponent)) — \(error.localizedDescription)")
+            }
+        }
+        guard !candidates.isEmpty else { throw ImportError.noTracks(issues) }
+        let result = try commit(candidates, issues: issues)
         guard result.issues.isEmpty else { throw ImportError.noTracks(result.issues) }
         try Data().write(to: marker, options: .atomic)
     }
 
     private struct Candidate {
         let track: Track
-        let data: Data
+        let file: URL
     }
 
     private func makeContext() throws -> ModelContext {
@@ -311,7 +410,7 @@ public actor LibraryStore {
         if files.fileExists(atPath: staging.path) {
             try files.removeItem(at: staging)
         }
-        let schema = Schema(versionedSchema: CatalogLibrarySchema.self)
+        let schema = Schema(versionedSchema: AlbumLibrarySchema.self)
         let config = ModelConfiguration(schema: schema, url: root.appending(path: "Library.store"))
         let opened = try ModelContainer(for: schema, migrationPlan: LibraryMigrations.self, configurations: [config])
         let context = ModelContext(opened)
@@ -329,7 +428,7 @@ public actor LibraryStore {
         }
         // A process interrupted between copying and saving may leave an unreferenced SPC.
         for url in try files.contentsOfDirectory(at: media, includingPropertiesForKeys: nil) {
-            if ["spc", "nsf", "nsfe"].contains(url.pathExtension), !known.contains(url.lastPathComponent) {
+            if PlayableFormat(rawValue: url.pathExtension) != nil, !known.contains(url.lastPathComponent) {
                 try files.removeItem(at: url)
             }
         }
@@ -337,46 +436,69 @@ public actor LibraryStore {
         return context
     }
 
-    private func importEntries(
-        _ entries: [ZIPTracks.Entry], collection: String, issues: [String], catalogID: String? = nil
+    private func importArchive(
+        _ url: URL, collection: String, catalogID: String? = nil, profile: ArchiveProfile? = nil
     ) throws -> ImportReport {
-        var candidates: [Candidate] = []
-        var issues = issues
-        for entry in entries {
-            do {
-                candidates.append(contentsOf: try prepare(entry.data, name: entry.name, collection: collection))
-            } catch {
-                issues.append("\(Self.displayName(entry.name)) — \(error.localizedDescription)")
+        let policies = try ImportPolicies.load()
+        let limit = profile.map { policies[$0].archiveBytes } ?? max(policies.standard.archiveBytes, policies.wii.archiveBytes)
+        return try withStagedFile(url, limit: limit) { staged in
+            let folder = staged.deletingLastPathComponent()
+            var candidates: [Candidate] = []
+            var trackIssues: [String] = []
+            let archiveIssues = try ZIPTracks.read(staged, policies: policies, profile: profile) { name, data in
+                let file = folder.appending(path: UUID().uuidString)
+                let tracks: [Candidate]
+                do {
+                    tracks = try prepare(data, file: file, name: name, collection: collection)
+                } catch {
+                    trackIssues.append("\(Self.displayName(name)) — \(error.localizedDescription)")
+                    return
+                }
+                try data.write(to: file)
+                candidates += tracks
             }
+            let issues = archiveIssues + trackIssues
+            guard !candidates.isEmpty else { throw ImportError.noTracks(issues) }
+            return try commit(candidates, issues: issues, catalogID: catalogID)
         }
-        guard !candidates.isEmpty else { throw ImportError.noTracks(issues) }
-        return try commit(candidates, issues: issues, catalogID: catalogID)
     }
 
-    private func prepare(_ data: Data, name: String, collection: String?) throws -> [Candidate] {
-        let first = try SPCDecoder(data: data)
+    private func prepare(_ data: Data, file: URL, name: String, collection: String?) throws -> [Candidate] {
+        let filename = name as NSString
+        guard let format = PlayableFormat(rawValue: filename.pathExtension.lowercased()) else {
+            throw ImportError.unsupportedFile
+        }
+        let first = try MediaDecoder.open(data, as: format)
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let ext = (name as NSString).pathExtension.lowercased()
-        let isNES = ext == "nsf" || ext == "nsfe"
-        let signatureMatches = (ext == "spc" && data.starts(with: Data("SNES-SPC700 Sound File Data".utf8)))
-            || (ext == "nsf" && data.starts(with: [0x4e, 0x45, 0x53, 0x4d, 0x1a]))
-            || (ext == "nsfe" && data.starts(with: Data("NSFE".utf8)))
-        guard signatureMatches else { throw SPCError.invalidFile }
+        let fallback = Self.displayName(filename.deletingPathExtension)
+        let ext = "." + filename.pathExtension
+        let sourceName = String(fallback.prefix(160 - ext.count)) + ext
         return try (0..<first.trackCount).map { index in
-            let decoder = index == 0 ? first : try SPCDecoder(data: data, trackIndex: index)
+            let decoder = index == 0 ? first : try MediaDecoder.open(data, as: format, trackIndex: index)
             var probe = [Int16](repeating: 0, count: 512)
-            try probe.withUnsafeMutableBufferPointer { try decoder.render(into: $0) }
-            let fallback = Self.displayName((name as NSString).deletingPathExtension)
-            let title = decoder.title ?? (isNES ? "Faixa \(index + 1)" : fallback)
-            let track = Track(id: isNES ? digest + "-\(index)" : digest,
+            let frames = try probe.withUnsafeMutableBufferPointer { try decoder.renderFrames(into: $0) }
+            guard frames > 0 else { throw MediaDecodeError.decodeFailed }
+            let title = decoder.title ?? (format.containsSubtracks ? "Faixa \(index + 1)" : fallback)
+            let track = Track(id: format.containsSubtracks ? digest + "-\(index)" : digest,
                 title: title, game: decoder.game ?? collection ?? "Sem jogo identificado",
-                collection: collection, sourceName: Self.displayName(name))
-            return Candidate(track: track, data: data)
+                collection: collection, sourceName: sourceName)
+            return Candidate(track: track, file: file)
         }
     }
 
     private func catalogRecord(_ id: String, in context: ModelContext) throws -> CatalogRecord? {
         try context.fetch(FetchDescriptor<CatalogRecord>(predicate: #Predicate { $0.externalID == id })).first
+    }
+
+    private func exclusions(in context: ModelContext) throws -> [String: ExcludedTracks] {
+        Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<ExcludedTracks>()).map { ($0.externalID, $0) })
+    }
+
+    private func delete(_ record: CatalogRecord, exclusions: [String: ExcludedTracks], in context: ModelContext) -> URL {
+        let id = record.externalID
+        if let excluded = exclusions[id] { context.delete(excluded) }
+        context.delete(record)
+        return root.appending(path: "AlbumMetadata").appending(path: Self.digest(id) + ".json")
     }
 
     private func commit(
@@ -395,19 +517,21 @@ public actor LibraryStore {
                 let file = mediaURL(for: candidate.track)
                 if known.insert(candidate.track.id).inserted {
                     if knownFiles.insert(candidate.track.storageName).inserted || !FileManager.default.fileExists(atPath: file.path) {
-                        try candidate.data.write(to: file, options: .atomic)
+                        try Data(contentsOf: candidate.file, options: .alwaysMapped).write(to: file, options: .atomic)
                         newFiles.append(file)
                     }
                     context.insert(TrackRecord(candidate.track))
                     added += 1
                 } else if !FileManager.default.fileExists(atPath: file.path) {
-                    try candidate.data.write(to: file, options: .atomic)
+                    try Data(contentsOf: candidate.file, options: .alwaysMapped).write(to: file, options: .atomic)
+                    newFiles.append(file)
                     added += 1
                 } else {
                     duplicates += 1
                 }
             }
             if let catalogID {
+                if let excluded = try exclusions(in: context)[catalogID] { context.delete(excluded) }
                 let trackIDs = Set(candidates.map(\.track.id)).sorted()
                 if let record = try catalogRecord(catalogID, in: context) {
                     record.trackIDs = trackIDs
@@ -424,10 +548,13 @@ public actor LibraryStore {
             }
             throw error
         }
+        revision += 1
         return ImportReport(added: added, duplicates: duplicates, issues: issues)
     }
 
-    private func stage(_ source: URL, limit: Int) throws -> Data {
+    private func withStagedFile<T>(_ source: URL, limit: Int, body: (URL) throws -> T) throws -> T {
+        // Opening the store clears staging left by a previous process.
+        if container == nil { _ = try makeContext() }
         let granted = source.startAccessingSecurityScopedResource()
         defer { if granted { source.stopAccessingSecurityScopedResource() } }
 
@@ -447,13 +574,14 @@ public actor LibraryStore {
         }
         if let coordinationError { throw coordinationError }
         if let copyError { throw copyError }
-        return try Data(contentsOf: staged)
+        return try body(staged)
     }
 
     private static func copy(_ source: URL, to staged: URL, limit: Int) throws {
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else { throw ImportError.unsupportedFile }
         guard values.fileSize.map({ $0 <= limit }) ?? true else { throw ImportError.limitExceeded }
+        try ArchiveDiskSpace.require(Int64(values.fileSize ?? 1), at: staged.deletingLastPathComponent())
         guard FileManager.default.createFile(atPath: staged.path, contents: nil) else {
             throw CocoaError(.fileWriteUnknown)
         }

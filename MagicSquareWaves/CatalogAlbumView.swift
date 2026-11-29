@@ -2,16 +2,15 @@ import PlayerCatalog
 import SwiftUI
 
 struct CatalogAlbumView: View {
-    let catalog: CatalogClient
-    let game: CatalogGame
-    @Environment(\.dismiss) private var dismiss
-    @State private var album: CatalogAlbum?
-    @State private var error: String?
-    @State private var retry = 0
+    let sourceName: String
+    let model: CatalogAlbumModel
 
-    private var state: CatalogDownloadState { catalog.state(for: game) }
+    private var game: CatalogGame { model.game }
 
     var body: some View {
+        let request = model.request
+        let state = model.downloadState
+        let issues = state.issues
         List {
             Section {
                 HStack(alignment: .top, spacing: 15) {
@@ -22,19 +21,31 @@ struct CatalogAlbumView: View {
                         .background(.mint.opacity(0.13), in: .rect(cornerRadius: 14))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(album?.game.title ?? game.title).font(.title2.bold())
+                        Text(model.album?.game.title ?? game.title).font(.title2.bold())
                         Text("\(game.console.name) · \(game.console.format)")
                             .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("catalog-album-subtitle")
+                        if model.canStartDownload {
+                            downloadButton
+                        }
                     }
+                }
+                if let explanation = model.downloadExplanation {
+                    Text(explanation).font(.footnote).foregroundStyle(.secondary)
                 }
                 CatalogTransferStatus(state: state)
-                if case let .available(issues) = state {
-                    ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
-                        Text(issue).font(.footnote).foregroundStyle(.secondary)
+                if !issues.isEmpty {
+                    NavigationLink(value: CatalogRoute.importIssues) {
+                        Label(
+                            issues.count == 1 ? "1 aviso de importação" : "\(issues.count) avisos de importação",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .accessibilityIdentifier("catalog-import-issues")
                 }
             }
-            if let album {
+            if case let .loaded(album) = model.content {
                 metadata(album)
                 Section("Faixas \(album.tracks.count)") {
                     ForEach(album.tracks) { track in
@@ -54,10 +65,10 @@ struct CatalogAlbumView: View {
                         Text("A fonte não informou faixas.").foregroundStyle(.secondary)
                     }
                 }
-            } else if let error {
+            } else if case let .failure(message) = model.content {
                 Section {
-                    Text(error).foregroundStyle(.secondary)
-                    Button("Tentar carregar novamente") { retry += 1 }
+                    Text(message).foregroundStyle(.secondary)
+                    Button("Tentar carregar novamente", action: model.retryLoading)
                 }
             } else {
                 ProgressView("Carregando álbum")
@@ -65,10 +76,7 @@ struct CatalogAlbumView: View {
         }
         .navigationTitle(game.title)
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            actions
-        }
-        .task(id: retry) { await load() }
+        .task(id: request) { await model.load(request) }
     }
 
     private func metadata(_ album: CatalogAlbum) -> some View {
@@ -79,75 +87,38 @@ struct CatalogAlbumView: View {
             if let publisher = album.publisher { LabeledContent("Publicadora", value: publisher) }
             if let ripper = album.rippedBy { LabeledContent("Extração", value: ripper) }
             if let tagger = album.taggedBy { LabeledContent("Tags", value: tagger) }
-            Link("Abrir no \(catalog.sourceName)", destination: game.sourceURL)
+            Link("Abrir no \(sourceName)", destination: game.sourceURL)
         }
     }
 
-    private var actions: some View {
-        VStack(spacing: 10) {
-            if !game.console.canImport {
-                Text("Reprodução de \(game.console.format) ainda indisponível.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else if let album, !album.canDownload {
-                Text("Pacote original indisponível.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else if let active = catalog.activeDownload, active.id != game.id {
-                Text("Baixando \(active.title).")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-
-            Button {
-                guard let album else { return }
-                if case .interrupted = state {
-                    catalog.resume(album)
-                } else {
-                    catalog.download(album)
-                }
-            } label: {
-                Text(primaryTitle).frame(maxWidth: .infinity, minHeight: 28)
-            }
-            .buttonStyle(.glassProminent)
-            .disabled(!canStart)
-            .accessibilityIdentifier("catalog-add-to-library")
-
-            Button {
-                dismiss()
-            } label: {
-                Text("Fechar").frame(maxWidth: .infinity, minHeight: 28)
-            }
-            .buttonStyle(.glass)
-            .accessibilityIdentifier("catalog-close-album")
+    private var downloadButton: some View {
+        Button(action: model.startDownload) {
+            Text("Baixar")
+                .font(.subheadline.bold())
+                .foregroundStyle(.black)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 74, minHeight: 32)
+                .background(.tint, in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
+        .buttonStyle(.plain)
+        .accessibilityHint(model.downloadHint)
+        .accessibilityIdentifier("catalog-add-to-library")
     }
+}
 
-    private var canStart: Bool {
-        guard album?.canDownload == true, catalog.activeDownload == nil else { return false }
-        switch state {
-        case .ready, .interrupted: return true
-        default: return false
-        }
-    }
+struct CatalogImportIssuesView: View {
+    let issues: [String]
 
-    private var primaryTitle: String {
-        switch state {
-        case .ready: "Adicionar à biblioteca"
-        case .downloading: "Baixando"
-        case .importing: "Importando"
-        case .available: "Na biblioteca"
-        case let .interrupted(_, canResume): canResume ? "Retomar download" : "Tentar novamente"
+    var body: some View {
+        List(Array(issues.enumerated()), id: \.offset) { _, issue in
+            Text(issue)
         }
-    }
-
-    private func load() async {
-        error = nil
-        do {
-            let result = try await catalog.album(for: game)
-            if !Task.isCancelled { album = result }
-        } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+        .overlay {
+            if issues.isEmpty { ContentUnavailableView("Sem avisos de importação", systemImage: "checkmark.circle") }
         }
+        .navigationTitle("Avisos de importação")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

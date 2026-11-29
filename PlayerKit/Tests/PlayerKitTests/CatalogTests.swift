@@ -57,11 +57,16 @@ private func decodeArtworkGames(_ json: String) throws -> [SteamGridDB.Game] {
 }
 
 @Test func catalogEnablesOnlyConfiguredConsoles() throws {
-    #expect(try CatalogConfiguration.load() == [.snes, .nes])
+    #expect(try CatalogConfiguration.load() == [.snes, .nes, .wii])
     let config = Data(#"{"version":1,"consoles":{"snes":false,"nes":true,"masterSystem":true}}"#.utf8)
     #expect(try CatalogConfiguration.parse(config) == [.nes, .masterSystem])
-    let invalid = Data(#"{"version":1,"consoles":{"wii":true}}"#.utf8)
+    let invalid = Data(#"{"version":1,"consoles":{"wiiU":true}}"#.utf8)
     #expect(throws: CatalogError.self) { try CatalogConfiguration.parse(invalid) }
+    let unknownRoot = Data(#"{"version":1,"consoles":{"snes":true},"other":true}"#.utf8)
+    #expect(throws: CatalogError.self) { try CatalogConfiguration.parse(unknownRoot) }
+    let empty = Data(#"{"version":1,"consoles":{}}"#.utf8)
+    #expect(try CatalogConfiguration.parse(empty).isEmpty)
+    #expect(CatalogConsole.allCases.filter(\.canImport) == [.snes, .nes, .wii])
 }
 
 @Test func catalogPagesUseAlbumPathsAndNextPage() throws {
@@ -102,19 +107,23 @@ private func decodeArtworkGames(_ json: String) throws -> [SteamGridDB.Game] {
     #expect(try ZopharSource.parseAlbum(Data(invalid.utf8), game: game).archive == nil)
 }
 
-@Test func existingLibraryMigratesAndKeepsCatalogIdentity() async throws {
+@Test(arguments: [false, true])
+func existingLibraryMigratesAndKeepsCatalogIdentity(hasCatalogRecord: Bool) async throws {
     let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let id = "zophar:/music/nintendo-snes-spc/example"
     try await MainActor.run {
-        let schema = Schema(versionedSchema: LibrarySchema.self)
+        let schema = Schema(versionedSchema: hasCatalogRecord ? CatalogLibrarySchema.self : LibrarySchema.self)
         let configuration = ModelConfiguration(schema: schema, url: dir.appending(path: "Library.store"))
         let container = try ModelContainer(for: schema, configurations: [configuration])
         let record = LibrarySchema.TrackRecord(
             .init(id: "sample", title: "Track", game: "Game", collection: "Example", sourceName: "track.spc")
         )
         container.mainContext.insert(record)
+        if hasCatalogRecord {
+            container.mainContext.insert(CatalogLibrarySchema.CatalogRecord(externalID: id, trackIDs: ["sample"], issues: []))
+        }
         try container.mainContext.save()
     }
     let files = dir.appending(path: "Tracks")
@@ -123,7 +132,7 @@ private func decodeArtworkGames(_ json: String) throws -> [SteamGridDB.Game] {
 
     let store = LibraryStore(root: dir)
     #expect(try await store.tracks().map(\.title) == ["Track"])
-    try await store.linkCatalogAlbum(id, toLocalCollection: "Example")
+    #expect(try await store.linkCatalogAlbum(id, toLocalCollection: "Example") == !hasCatalogRecord)
     let reopened = LibraryStore(root: dir)
     #expect(try await reopened.catalogAlbums()[id] == [])
 }
@@ -154,3 +163,266 @@ private let albumHTML = """
 </table>
 </body></html>
 """
+
+@Test @MainActor func installedStatusConvergesWhenImportAndRemovalOverlap() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LibraryStore(root: directory)
+    let client = CatalogClient(library: store)
+    let first = makeCatalogGame(.snes, slug: "first")
+    let second = makeCatalogGame(.snes, slug: "second")
+    let schema = Schema(versionedSchema: AlbumLibrarySchema.self)
+    let configuration = ModelConfiguration(schema: schema, url: directory.appending(path: "Library.store"))
+    let files = directory.appending(path: "Tracks")
+    try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+    let container = try ModelContainer(for: schema, configurations: [configuration])
+    for id in ["first", "second"] {
+        let record = LibrarySchema.TrackRecord(
+            .init(id: id, title: "Track", game: "Game", collection: id, sourceName: "track.spc")
+        )
+        container.mainContext.insert(record)
+        try Data([1]).write(to: files.appending(path: id + ".spc"))
+    }
+    try container.mainContext.save()
+
+    try await store.linkCatalogAlbum(first.id, toLocalCollection: "first")
+    await client.refreshLibraryStatus()
+    #expect(client.state(for: first) == .available(issues: []))
+    try await store.removeTracks(ids: ["first"])
+    let afterRemoval = try await store.catalogStatus()
+    try await store.linkCatalogAlbum(second.id, toLocalCollection: "second")
+    let afterImport = try await store.catalogStatus()
+
+    client.applyLibraryStatus(afterImport)
+    client.applyLibraryStatus(afterRemoval)
+    #expect(client.state(for: first) == .ready)
+    #expect(client.state(for: second) == .available(issues: []))
+    #expect(client.canStart(makeCatalogAlbum(first)))
+    #expect(!client.canStart(makeCatalogAlbum(second)))
+    #expect(!client.canStart(makeCatalogAlbum(makeCatalogGame(.masterSystem))))
+}
+
+@Test @MainActor func catalogBrowseUsesScopeAndResetsPaginationOnNewQuery() async throws {
+    let service = CatalogStub()
+    let global = CatalogBrowseModel(service: service, console: nil, searchDelay: .zero)
+    guard case .consoles = global.state else { Issue.record("Expected console grid"); return }
+    await global.load(global.request)
+    #expect(service.requests.isEmpty)
+
+    global.search = "  Island "
+    await global.load(global.request)
+    global.nextPage()
+    await global.load(global.request)
+    let pageTwo = global.request
+    global.search = "Island"
+    #expect(global.request == pageTwo)
+    global.search = "Other"
+    await global.load(global.request)
+    global.previousPage()
+    #expect(service.requests == [
+        .init(console: nil, query: "Island", number: 1),
+        .init(console: nil, query: "Island", number: 2),
+        .init(console: nil, query: "Other", number: 1),
+    ])
+
+    let scoped = CatalogBrowseModel(service: service, console: .nes, searchDelay: .zero)
+    await scoped.load(scoped.request)
+    scoped.search = "Island"
+    await scoped.load(scoped.request)
+    #expect(service.requests.suffix(2) == [
+        .init(console: .nes, query: "", number: 1),
+        .init(console: .nes, query: "Island", number: 1),
+    ])
+}
+
+@Test @MainActor func catalogBrowseIgnoresSupersededResultsAndRetriesFailures() async {
+    let service = CatalogStub()
+    let model = CatalogBrowseModel(service: service, console: nil, searchDelay: .zero)
+    let entered = AsyncStream.makeStream(of: Void.self)
+    let release = AsyncStream.makeStream(of: Void.self)
+    service.beforePage = { query in
+        guard query == "First" else { return }
+        entered.continuation.yield(())
+        for await _ in release.stream { break }
+    }
+    model.search = "First"
+    let staleRequest = model.request
+    let oldLoad = Task { await model.load(staleRequest) }
+    for await _ in entered.stream { break }
+    model.search = "Second"
+    await model.load(model.request)
+    release.continuation.yield(())
+    await oldLoad.value
+
+    guard case let .results(page) = model.state else { Issue.record("Expected latest results"); return }
+    #expect(page.games.first?.title == "Second")
+
+    service.shouldFail = true
+    model.search = "Third"
+    await model.load(model.request)
+    guard case .failure(_, canRetry: true) = model.state else { Issue.record("Expected retry"); return }
+    service.shouldFail = false
+    model.retryLoading()
+    await model.load(model.request)
+    guard case let .results(recovered) = model.state else { Issue.record("Expected recovered page"); return }
+    #expect(recovered.games.first?.title == "Third")
+}
+
+@Test @MainActor func catalogAlbumLoadsAndDelegatesDownloadAndResume() async {
+    let service = CatalogStub()
+    let game = makeCatalogGame(.nes)
+    let model = CatalogAlbumModel(service: service, game: game)
+    service.shouldFail = true
+    await model.load(model.request)
+    guard case .failure = model.content else { Issue.record("Expected album error"); return }
+    #expect(!model.canStartDownload)
+    await model.load(model.request)
+    #expect(service.albumRequests == 1)
+
+    service.shouldFail = false
+    model.retryLoading()
+    await model.load(model.request)
+    #expect(model.album?.game == game)
+    await model.load(model.request)
+    #expect(service.albumRequests == 2)
+    #expect(model.canStartDownload)
+    model.startDownload()
+    #expect(service.downloads == 1)
+    service.downloadState = .interrupted(message: "Offline", canResume: true)
+    #expect(model.downloadHint == "Retoma o download interrompido.")
+    model.startDownload()
+    #expect(service.resumes == 1)
+    service.downloadState = .interrupted(message: "Offline", canResume: false)
+    model.startDownload()
+    #expect(service.downloads == 2)
+    service.canDownload = false
+    model.startDownload()
+    #expect(!model.canStartDownload)
+    #expect(service.downloads == 2)
+}
+
+@Test @MainActor func catalogAlbumKeepsItsPendingLoadWhenTheViewTaskIsCancelled() async {
+    let service = CatalogStub()
+    let game = makeCatalogGame(.wii)
+    let model = CatalogAlbumModel(service: service, game: game)
+    let started = AsyncStream.makeStream(of: Bool.self)
+    let finish = AsyncStream.makeStream(of: Bool.self)
+    service.beforeAlbum = {
+        started.continuation.yield(true)
+        for await _ in finish.stream { break }
+    }
+    let firstAppearance = Task { await model.load(model.request) }
+    for await _ in started.stream { break }
+    firstAppearance.cancel()
+    let returnToTab = Task { await model.load(model.request) }
+    finish.continuation.yield(true)
+    await firstAppearance.value
+    await returnToTab.value
+    #expect(service.albumRequests == 1)
+    #expect(model.album?.game == game)
+}
+
+@Test @MainActor func catalogLetsAnOlderWiiImportRecoverItsPreviouslyUnsupportedAST() {
+    let client = CatalogClient(library: LibraryStore())
+    let game = makeCatalogGame(.wii)
+    let album = makeCatalogAlbum(game)
+    let oldIssues = ["Song.AST — formato ainda indisponível."]
+    client.applyLibraryStatus(CatalogLibraryStatus(revision: 1, albums: [game.id: oldIssues]))
+    #expect(client.state(for: game).issues == oldIssues)
+    #expect(client.canStart(album))
+    client.applyLibraryStatus(CatalogLibraryStatus(revision: 2, albums: [game.id: []]))
+    #expect(!client.canStart(album))
+}
+
+@MainActor
+private final class CatalogStub: CatalogServing {
+    struct PageCall: Equatable {
+        let console: CatalogConsole?
+        let query: String
+        let number: Int
+    }
+
+    var configurationError: String?
+    var activeDownload: CatalogGame?
+    var downloadState = CatalogDownloadState.ready
+    var shouldFail = false
+    var canDownload = true
+    var downloads = 0
+    var resumes = 0
+    var requests: [PageCall] = []
+    var beforePage: ((String) async -> Void)?
+    var albumRequests = 0
+    var beforeAlbum: (() async -> Void)?
+
+    func page(console: CatalogConsole, query: String, number: Int) async throws -> CatalogPage {
+        try await page(in: console, query: query, number: number)
+    }
+
+    func search(query: String, number: Int) async throws -> CatalogPage {
+        try await page(in: nil, query: query, number: number)
+    }
+
+    private func page(in console: CatalogConsole?, query: String, number: Int) async throws -> CatalogPage {
+        requests.append(PageCall(console: console, query: query, number: number))
+        await beforePage?(query)
+        if shouldFail { throw CatalogError.invalidPage }
+        return CatalogPage(games: [makeCatalogGame(console ?? .snes, title: query)], number: number, hasNext: number == 1)
+    }
+
+    func album(for game: CatalogGame) async throws -> CatalogAlbum {
+        albumRequests += 1
+        await beforeAlbum?()
+        if shouldFail { throw CatalogError.invalidPage }
+        return makeCatalogAlbum(game)
+    }
+
+    func state(for game: CatalogGame) -> CatalogDownloadState { downloadState }
+
+    func canStart(_ album: CatalogAlbum) -> Bool { canDownload }
+
+    func download(_ album: CatalogAlbum) { downloads += 1 }
+
+    func resume(_ album: CatalogAlbum) { resumes += 1 }
+}
+
+private func makeCatalogGame(_ console: CatalogConsole, slug: String = "example", title: String = "Game") -> CatalogGame {
+    let path = "/music/\(console.sourcePath)/\(slug)"
+    return CatalogGame(id: "zophar:\(path)", title: title, alternativeTitle: nil, console: console, year: nil,
+                       developer: nil, sourceURL: ZopharSource.site.appending(path: path))
+}
+
+private func makeCatalogAlbum(_ game: CatalogGame) -> CatalogAlbum {
+    CatalogAlbum(game: game, releaseDate: nil, publisher: nil, rippedBy: nil, taggedBy: nil, tracks: [],
+                 archive: URL(string: "https://fi.zophar.net/soundfiles/example.zip"))
+}
+
+@Test func catalogRecognizesWiiWithADedicatedArchiveProfile() throws {
+    let config = Data(#"{"version":1,"consoles":{"snes":false,"wii":true}}"#.utf8)
+    #expect(try CatalogConfiguration.parse(config) == [.wii])
+    let page = try ZopharSource.parsePage(Data("""
+        <table id="gamelist"><tr><td class="name"><a href="/music/nintendo-wii/sample">Sample</a></td></tr>
+        <tr><td class="name"><a href="/music/nintendo-wii-u/sample">Sample U</a></td></tr></table>
+        """.utf8), console: .wii, number: 1)
+    #expect(page.games.map(\.console) == [.wii])
+    #expect(page.games.map(\.id) == ["zophar:/music/nintendo-wii/sample"])
+    #expect(CatalogConsole.wii.searchID == "14")
+    #expect(try LibraryStore.archiveByteLimit(profile: CatalogConsole.wii.archiveProfile) == 2_000_000_000)
+    #expect(try LibraryStore.archiveByteLimit() == 32 << 20)
+}
+
+@Test func downloadChecksArchiveLimitAndAdditionalDiskSpace() throws {
+    let limit = try LibraryStore.archiveByteLimit(profile: .wii)
+    try CatalogTransfer.checkSize(received: 0, expected: 2_000_000_000, resumedAt: 0, limit: limit, available: 2_000_000_000)
+    #expect(throws: CatalogError.self) {
+        try CatalogTransfer.checkSize(received: 0, expected: 2_000_000_001, resumedAt: 0, limit: limit, available: 3_000_000_000)
+    }
+    #expect(throws: ArchiveDiskSpace.Failure.insufficient) {
+        try CatalogTransfer.checkSize(received: 0, expected: 888_546_686, resumedAt: 0, limit: limit, available: 800_000_000)
+    }
+    try CatalogTransfer.checkSize(
+        received: 600_000_000, expected: 888_546_686, resumedAt: 600_000_000, limit: limit, available: 300_000_000
+    )
+    #expect(throws: ArchiveDiskSpace.Failure.insufficient) {
+        try CatalogTransfer.checkSize(received: 41, expected: -1, resumedAt: 0, limit: limit, available: 40)
+    }
+}

@@ -52,30 +52,27 @@ struct ArtworkSettingsView: View {
     @State private var key = ""
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    if model.hasArtworkKey {
-                        Button("Cancelar integração", role: .destructive, action: model.removeArtworkKey)
-                    } else {
-                        Link(destination: URL(string: "https://www.steamgriddb.com/profile/preferences/api")!) {
-                            Label("Gerar chave no SteamGridDB", systemImage: "arrow.up.right")
-                        }
-                        SecureField("Chave da API", text: $key)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .onSubmit(saveKey)
-                        Button("Salvar chave", action: saveKey)
-                            .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        Form {
+            Section {
+                if model.hasArtworkKey {
+                    Button("Cancelar integração", role: .destructive, action: model.removeArtworkKey)
+                } else {
+                    Link(destination: URL(string: "https://www.steamgriddb.com/profile/preferences/api")!) {
+                        Label("Gerar chave no SteamGridDB", systemImage: "arrow.up.right")
                     }
-                } header: {
-                    Text("Capas do SteamGridDB")
-                } footer: {
-                    Text(model.hasArtworkKey ? "Chave configurada neste aparelho." : "Configure uma chave para buscar capas ao adicionar álbuns.")
+                    SecureField("Chave da API", text: $key)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit(saveKey)
+                    Button("Salvar chave", action: saveKey)
+                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+            } footer: {
+                Text(model.hasArtworkKey ? "Chave configurada neste aparelho." : "Configure uma chave para buscar capas ao adicionar álbuns.")
             }
-            .navigationTitle("Configurações")
         }
+        .navigationTitle("Capas do SteamGridDB")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func saveKey() {

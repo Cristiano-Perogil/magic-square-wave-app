@@ -7,12 +7,16 @@ public struct Track: Identifiable, Hashable, Sendable {
     public let collection: String?
     public let sourceName: String
 
-    public var trackIndex: Int { Int(id.split(separator: "-").last ?? "") ?? 0 }
-    public var storageName: String {
-        let digest = String(id.prefix(64))
-        let ext = (sourceName as NSString).pathExtension.lowercased()
-        return digest + "." + (["nsf", "nsfe"].contains(ext) ? ext : "spc")
+    public var format: PlayableFormat {
+        PlayableFormat(rawValue: (sourceName as NSString).pathExtension.lowercased()) ?? .spc
     }
+
+    public var trackIndex: Int {
+        guard format.containsSubtracks else { return 0 }
+        return Int(id.split(separator: "-").last ?? "") ?? 0
+    }
+
+    public var storageName: String { String(id.prefix(64)) + "." + format.rawValue }
 
     public init(id: String, title: String, game: String, collection: String?, sourceName: String) {
         self.id = id

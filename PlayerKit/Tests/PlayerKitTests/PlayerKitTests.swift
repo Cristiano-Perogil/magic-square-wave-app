@@ -1,6 +1,7 @@
 import CMiniz
 import CryptoKit
 import Foundation
+import MediaDecoder
 import PlayerStorage
 import PlayerDomain
 import SPCDecoder
@@ -259,5 +260,192 @@ private func zip(_ entries: [(String, Data)], compression: UInt32 = 6) throws ->
         #expect(try await store.metadataByTrackID().isEmpty)
         let metadataFolder = root.appending(path: "Library/AlbumMetadata")
         #expect(try FileManager.default.contentsOfDirectory(atPath: metadataFolder.path).isEmpty)
+    }
+}
+
+@Test func removingLocalAlbumKeepsOtherCollectionWithSameTitle() async throws {
+    try await withLibrary { root, store in
+        let first = try write(zip([(overworld, fixture(overworld))]), named: "Coleção A.zip", to: root)
+        let second = try write(zip([(logo, fixture(logo))]), named: "Coleção B.zip", to: root)
+        _ = try await store.importFile(first)
+        _ = try await store.importFile(second)
+        let snapshot = try await store.snapshot()
+        let removed = try #require(snapshot.tracks.first { $0.sourceName == overworld })
+        let kept = try #require(snapshot.tracks.first { $0.sourceName == logo })
+        let album = try #require(snapshot.artworkAlbums.first { $0.trackIDs.contains(removed.id) })
+        let other = try #require(snapshot.artworkAlbums.first { $0.trackIDs.contains(kept.id) })
+        #expect(album.title == other.title)
+        #expect(album.id != other.id)
+
+        try await store.remove(albumID: album.id)
+        #expect(try await store.snapshot().artworkAlbums == [other])
+        #expect(!FileManager.default.fileExists(atPath: await store.mediaURL(for: removed).path))
+        #expect(FileManager.default.fileExists(atPath: await store.mediaURL(for: kept).path))
+    }
+}
+
+@Test func removingCatalogMembershipPreservesSharedTrackAndAllowsRedownload() async throws {
+    try await withLibrary { root, store in
+        let first = try write(zip([(overworld, fixture(overworld)), (logo, fixture(logo))]), named: "First.zip", to: root)
+        let second = try write(zip([(overworld, fixture(overworld))]), named: "Second.zip", to: root)
+        let firstID = "zophar:/music/nintendo-snes-spc/first"
+        let secondID = "zophar:/music/nintendo-snes-spc/second"
+        let firstMetadata = AlbumMetadata(title: "Game", releaseDate: "1990", manufacturer: nil, platform: "Super Nintendo")
+        let secondMetadata = AlbumMetadata(title: "Game", releaseDate: "1991", manufacturer: nil, platform: "Super Nintendo")
+        _ = try await store.importCatalogArchive(first, id: firstID, title: "Game", metadata: firstMetadata)
+        _ = try await store.importCatalogArchive(second, id: secondID, title: "Game", metadata: secondMetadata)
+
+        let snapshot = try await store.snapshot()
+        let shared = try #require(snapshot.tracks.first { $0.sourceName == overworld })
+        let unique = try #require(snapshot.tracks.first { $0.sourceName == logo })
+        let firstAlbum = try #require(snapshot.artworkAlbums.first { $0.metadata == firstMetadata })
+        let secondAlbum = try #require(snapshot.artworkAlbums.first { $0.metadata == secondMetadata })
+        #expect(firstAlbum.id != secondAlbum.id)
+        #expect(firstAlbum.trackIDs == [shared.id, unique.id])
+        #expect(secondAlbum.trackIDs == [shared.id])
+        let sharedURL = await store.mediaURL(for: shared)
+        let uniqueURL = await store.mediaURL(for: unique)
+
+        try await store.remove(albumID: firstAlbum.id, trackID: shared.id)
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        let partial = try await reopened.snapshot()
+        #expect(partial.artworkAlbums.first { $0.id == firstAlbum.id }?.trackIDs == [unique.id])
+        #expect(partial.artworkAlbums.first { $0.id == secondAlbum.id }?.trackIDs == [shared.id])
+        #expect(try await reopened.catalogAlbums() == [secondID: []])
+        #expect(FileManager.default.fileExists(atPath: sharedURL.path))
+
+        let redownload = try await reopened.importCatalogArchive(first, id: firstID, title: "Game", metadata: firstMetadata)
+        #expect(redownload.duplicates == 2)
+        #expect(try await reopened.snapshot().artworkAlbums == snapshot.artworkAlbums)
+        #expect(try await reopened.catalogAlbums() == [firstID: [], secondID: []])
+
+        try await reopened.remove(albumID: firstAlbum.id)
+        #expect(!FileManager.default.fileExists(atPath: uniqueURL.path))
+        #expect(FileManager.default.fileExists(atPath: sharedURL.path))
+        #expect(try await reopened.snapshot().artworkAlbums == [secondAlbum])
+        try await reopened.remove(albumID: secondAlbum.id)
+        #expect(!FileManager.default.fileExists(atPath: sharedURL.path))
+        #expect(try await reopened.snapshot().artworkAlbums.isEmpty)
+        #expect(try await reopened.catalogAlbums().isEmpty)
+    }
+}
+
+@Test func wiiZIPUsesItsOwnLimitsAndRemovesMediaAfterReopening() async throws {
+    try await withLibrary { root, store in
+        let zipData = try zip([
+            ("audio/theme.BRSTM", wiiBRSTMSample()),
+            ("audio/banner.bns", wiiBNSSample()),
+            ("audio/wrong.brstm", wiiBNSSample()),
+            ("notes.txt", Data(count: (8 << 20) + 1)),
+        ])
+        let archive = try write(zipData, named: "Wii.zip", to: root)
+        let id = "zophar:/music/nintendo-wii/sample"
+        await #expect(throws: (any Error).self) {
+            try await store.importCatalogArchive(archive, id: id, title: "Wii", profile: .standard)
+        }
+        #expect(try await store.tracks().isEmpty)
+
+        let report = try await store.importFile(archive)
+        #expect(report.added == 2)
+        #expect(report.issues.count == 1)
+        #expect(report.issues.first?.hasPrefix("wrong.brstm") == true)
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        let snapshot = try await reopened.snapshot()
+        #expect(Set(snapshot.tracks.map(\.format)) == [.brstm, .bns])
+        #expect(snapshot.artworkAlbums.map(\.platform) == ["Nintendo Wii"])
+        let album = try #require(snapshot.artworkAlbums.first)
+        var files: [URL] = []
+        for track in snapshot.tracks {
+            let url = await reopened.mediaURL(for: track)
+            #expect(FileManager.default.fileExists(atPath: url.path))
+            #expect(url.pathExtension == track.format.rawValue)
+            files.append(url)
+        }
+        try await reopened.remove(albumID: album.id)
+        #expect(try await reopened.tracks().isEmpty)
+        #expect(files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    }
+}
+
+@Test(arguments: [PlayableFormat.spc, .nsf, .nsfe])
+func disablingLoopEndsEmulatedTracksAtTheirPlaybackLimit(format: PlayableFormat) throws {
+    let data: Data
+    let duration: Int
+    switch format {
+    case .spc:
+        var spc = try fixture(overworld)
+        spc.replaceSubrange(0xa9..<0xac, with: "001".utf8)
+        data = spc
+        duration = 1_000
+    case .nsf, .nsfe:
+        let url = collection.deletingLastPathComponent()
+            .appending(path: "PlayerKit/Tests/PlayerKitTests/Fixtures/game-music-emu-test.nsf")
+        let nsf = try Data(contentsOf: url)
+        if format == .nsf {
+            data = nsf
+            duration = 150_000
+        } else {
+            duration = 125
+            var nsfe = Data("NSFE".utf8)
+            func appendChunk(_ id: String, payload: Data) {
+                let size = UInt32(payload.count).littleEndian
+                nsfe.append(contentsOf: withUnsafeBytes(of: size, Array.init))
+                nsfe.append(contentsOf: id.utf8)
+                nsfe.append(payload)
+            }
+            appendChunk("INFO", payload: Data(nsf[8..<14]) + Data(nsf[0x7a..<0x7c]) + Data([1, 0]))
+            appendChunk("time", payload: Data([UInt8(duration), 0, 0, 0]))
+            appendChunk("DATA", payload: Data(nsf.dropFirst(0x80)))
+            appendChunk("NEND", payload: Data())
+            data = nsfe
+        }
+    case .brstm, .bns, .ast:
+        Issue.record("Expected an emulated test format")
+        return
+    }
+
+    let decoder = try MediaDecoder.open(data, as: format)
+    #expect(decoder.loopEnabled)
+    decoder.loopEnabled = false
+    let expectedFrames = duration * decoder.outputSampleRate / 1_000
+    var frames = 0
+    var buffer = [Int16](repeating: 0, count: 4096)
+    while !decoder.ended, frames <= expectedFrames {
+        let count = try buffer.withUnsafeMutableBufferPointer { try decoder.renderFrames(into: $0) }
+        try #require(count > 0)
+        frames += count
+    }
+    #expect(frames == expectedFrames)
+    #expect(decoder.ended)
+    #expect(try buffer.withUnsafeMutableBufferPointer { try decoder.renderFrames(into: $0) } == 0)
+}
+
+@Test func wiiArchiveStreamsLargeUnsupportedAudioAndKeepsPlayableTracks() async throws {
+    try await withLibrary { root, store in
+        let archive = try write(zip([
+            ("Original.dsp", Data(count: 30_772_032)),
+            ("Banner.bns", wiiBNSSample()),
+        ]), named: "Wii grande.zip", to: root)
+        let report = try await store.importCatalogArchive(archive, id: "test:/wii-archive", title: "Wii", profile: .wii)
+        #expect(report.added == 1)
+        #expect(report.issues == ["Original.dsp — formato ainda indisponível."])
+        #expect(try await store.tracks().map(\.sourceName) == ["Banner.bns"])
+    }
+}
+
+@Test func wiiASTImportsFromFilesAndReportsInvalidASTInAnOtherwiseValidZIP() async throws {
+    try await withLibrary { root, store in
+        let standalone = try write(wiiASTSample(), named: "Intro.AST", to: root)
+        #expect(try await store.importFile(standalone).added == 1)
+        let archive = try write(zip([
+            ("audio/Theme.ast", wiiASTSample(channels: 4)),
+            ("audio/Broken.ast", Data("STRM".utf8)),
+        ]), named: "AST.zip", to: root)
+        let report = try await store.importFile(archive)
+        #expect(report.added == 1)
+        #expect(report.issues.count == 1)
+        #expect(report.issues.first?.hasPrefix("Broken.ast") == true)
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        #expect(try await reopened.tracks().map(\.format) == [.ast, .ast])
     }
 }

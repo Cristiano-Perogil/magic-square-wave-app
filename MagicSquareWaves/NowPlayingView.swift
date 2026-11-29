@@ -145,7 +145,7 @@ struct NowPlayingView: View {
     private var artwork: some View {
         GeometryReader { geometry in
             let side = min(360, geometry.size.width, geometry.size.height)
-            AlbumCover(url: model.artworkURL(for: track))
+            AlbumCover(url: model.currentArtworkURL)
                 .frame(width: side, height: side)
                 .shadow(color: .black.opacity(0.28), radius: 16, y: 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -161,7 +161,7 @@ struct NowPlayingView: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($focusTitle)
                     .accessibilityIdentifier("now-playing-title")
-                Text(track.game)
+                Text(model.currentAlbumTitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -186,7 +186,7 @@ struct NowPlayingView: View {
             HStack {
                 Spacer()
                 Button {
-                    Task { await model.setShuffle(!model.shuffleEnabled) }
+                    model.setShuffle(!model.shuffleEnabled)
                 } label: {
                     Label("Aleatório", systemImage: "shuffle")
                         .font(.subheadline.weight(.semibold))

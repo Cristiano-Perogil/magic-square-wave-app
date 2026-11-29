@@ -1,148 +1,168 @@
 import PlayerCatalog
 import SwiftUI
 
+enum CatalogRoute: Hashable {
+    case console(CatalogConsole)
+    case game(CatalogGame)
+    case importIssues
+}
+
 struct CatalogView: View {
     let catalog: CatalogClient
-    @State private var search = ""
-    @State private var number = 1
-    @State private var page: CatalogPage?
-    @State private var error: String?
-    @State private var retry = 0
+    @State private var path: [CatalogRoute] = []
+    @State private var album: CatalogAlbumModel?
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Link("Faixas e metadados do \(catalog.sourceName)", destination: catalog.sourceURL)
-                        .font(.subheadline)
-                    if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 145))], spacing: 14) {
-                            ForEach(catalog.consoles) { console in
-                                NavigationLink(value: console) {
-                                    VStack(spacing: 12) {
-                                        Image(systemName: console.icon).font(.largeTitle).foregroundStyle(.mint)
-                                        Text(console.name).font(.headline).multilineTextAlignment(.center)
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 130)
-                                    .background(.thinMaterial, in: .rect(cornerRadius: 16))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    } else {
-                        results
+        NavigationStack(path: navigationPath) {
+            CatalogBrowseView(catalog: catalog, console: nil) { console in
+                guard path.isEmpty else { return }
+                path.append(.console(console))
+            }
+            .navigationDestination(for: CatalogRoute.self) { route in
+                switch route {
+                case let .console(console):
+                    CatalogBrowseView(catalog: catalog, console: console)
+                case let .game(game):
+                    if let album, album.game.id == game.id {
+                        CatalogAlbumView(sourceName: catalog.sourceName, model: album)
                     }
-                    if let game = catalog.transferGame {
-                        NavigationLink(value: game) {
-                            VStack(alignment: .leading) {
-                                Text(game.title)
-                                CatalogTransferStatus(state: catalog.state(for: game))
-                            }
-                        }
+                case .importIssues:
+                    if let album {
+                        CatalogImportIssuesView(issues: album.downloadState.issues)
                     }
-                }.padding()
-            }
-            .searchable(text: $search, prompt: "Buscar jogos")
-            .navigationTitle("Catálogo")
-            .navigationDestination(for: CatalogConsole.self) { console in
-                ConsoleGamesView(catalog: catalog, console: console)
-            }
-            .navigationDestination(for: CatalogGame.self) { game in
-                CatalogAlbumView(catalog: catalog, game: game)
-            }
-            .onChange(of: search) { _, _ in number = 1 }
-            .task(id: "\(search)-\(number)-\(retry)") {
-                let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !query.isEmpty else { page = nil; return }
-                page = nil
-                error = nil
-                do {
-                    try await Task.sleep(for: .milliseconds(300))
-                    let result = try await catalog.search(query: query, number: number)
-                    guard !Task.isCancelled else { return }
-                    page = result
-                } catch {
-                    if !Task.isCancelled { self.error = error.localizedDescription }
                 }
             }
         }
     }
 
-    @ViewBuilder private var results: some View {
-        if let error {
-            Text(error)
-            Button("Tentar novamente") { retry += 1 }
-        } else if let page {
-            CatalogPageContent(catalog: catalog, page: page, number: $number)
-        } else {
-            ProgressView("Buscando jogos")
-        }
+    private var navigationPath: Binding<[CatalogRoute]> {
+        Binding(get: { path }, set: { routes in
+            let game = routes.reversed().compactMap { route -> CatalogGame? in
+                if case let .game(game) = route { return game }
+                return nil
+            }.first
+            if album?.game.id != game?.id {
+                album?.cancelLoading()
+                album = game.map { CatalogAlbumModel(catalog: catalog, game: $0) }
+            }
+            path = routes
+        })
     }
 }
 
-private struct ConsoleGamesView: View {
+private struct CatalogBrowseView: View {
     let catalog: CatalogClient
-    let console: CatalogConsole
-    @State private var number = 1
-    @State private var page: CatalogPage?
-    @State private var error: String?
-    @State private var retry = 0
+    let selectConsole: (CatalogConsole) -> Void
+    @State private var model: CatalogBrowseModel
+    private var console: CatalogConsole? { model.console }
+
+    init(catalog: CatalogClient, console: CatalogConsole?, selectConsole: @escaping (CatalogConsole) -> Void = { _ in }) {
+        self.catalog = catalog
+        self.selectConsole = selectConsole
+        _model = State(initialValue: CatalogBrowseModel(catalog: catalog, console: console))
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if let error {
-                    Text(error)
-                    Button("Tentar novamente") { retry += 1 }
-                } else if let page {
-                    CatalogPageContent(catalog: catalog, page: page, number: $number)
-                } else {
-                    ProgressView("Carregando jogos")
+        @Bindable var model = model
+        let request = model.request
+        List {
+            if console == nil {
+                Link("Faixas e metadados do \(catalog.sourceName)", destination: catalog.sourceURL)
+                    .font(.subheadline)
+                    .listRowSeparator(.hidden)
+            }
+            switch model.state {
+            case .consoles:
+                consoleGrid
+            case let .loading(isSearch):
+                ProgressView(isSearch ? "Buscando jogos" : "Carregando jogos")
+            case let .results(page):
+                CatalogPageContent(catalog: catalog, page: page, previous: model.previousPage, next: model.nextPage)
+            case let .failure(message, canRetry):
+                Text(message).foregroundStyle(.secondary)
+                if canRetry { Button("Tentar novamente", action: model.retryLoading) }
+            }
+            if console == nil, let game = catalog.transferGame {
+                NavigationLink(value: CatalogRoute.game(game)) {
+                    VStack(alignment: .leading) {
+                        Text(game.title)
+                        CatalogTransferStatus(state: catalog.state(for: game))
+                    }
                 }
-            }.padding()
-        }
-        .navigationTitle(console.name)
-        .task(id: "\(number)-\(retry)") {
-            page = nil
-            error = nil
-            do {
-                let result = try await catalog.page(console: console, query: "", number: number)
-                if !Task.isCancelled { page = result }
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
+        .listStyle(.plain)
+        .navigationTitle(console?.name ?? "Catálogo")
+        .searchable(
+            text: $model.search,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: console.map { "Buscar em \($0.name)" } ?? "Buscar jogos"
+        )
+        .task(id: request) { await model.load(request) }
+    }
+
+    private var consoleGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 145))], spacing: 14) {
+            ForEach(catalog.consoles) { console in
+                Button {
+                    selectConsole(console)
+                } label: {
+                    VStack(spacing: 12) {
+                        Image(systemName: console.icon)
+                            .font(.largeTitle)
+                            .foregroundStyle(.mint)
+                            .accessibilityHidden(true)
+                        Text(console.name).font(.headline).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 130)
+                    .background(.thinMaterial, in: .rect(cornerRadius: 16))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("catalog-console-\(console.id)")
+            }
+        }
+        .listRowSeparator(.hidden)
     }
 }
 
 private struct CatalogPageContent: View {
     let catalog: CatalogClient
     let page: CatalogPage
-    @Binding var number: Int
+    let previous: () -> Void
+    let next: () -> Void
 
     var body: some View {
         if page.hasNext || page.number > 1 {
             HStack {
-                Button("Anterior") { number -= 1 }.disabled(page.number == 1)
+                Button("Anterior", action: previous).disabled(page.number == 1)
                 Spacer()
                 Text("Página \(page.number)")
                 Spacer()
-                Button("Próxima") { number += 1 }.disabled(!page.hasNext)
+                Button("Próxima", action: next).disabled(!page.hasNext)
             }
+            .buttonStyle(.borderless)
         }
         if page.games.isEmpty { Text("Nenhum jogo encontrado.") }
         ForEach(page.games) { game in
-            NavigationLink(value: game) {
+            NavigationLink(value: CatalogRoute.game(game)) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(game.title).font(.headline)
                     if let alternative = game.alternativeTitle { Text(alternative).font(.subheadline) }
                     Text(([game.console.name, game.console.format] + [game.year, game.developer].compactMap { $0 }).joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     if case .available = catalog.state(for: game) {
                         Label("Na biblioteca", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.mint)
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 7)
-            }.buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .accessibilityElement(children: .combine)
+            .contentShape(.accessibility, Rectangle())
+            .accessibilityIdentifier("catalog-game-\(game.id)")
         }
     }
 }
@@ -170,7 +190,7 @@ struct CatalogTransferStatus: View {
         case let .available(issues):
             Label(issues.isEmpty ? "Disponível offline" : "Disponível offline com avisos", systemImage: "checkmark.circle")
                 .foregroundStyle(.mint)
-        case let .interrupted(message, _):
+        case let .interrupted(message, _, _):
             Label(message, systemImage: "exclamationmark.circle")
                 .foregroundStyle(.secondary)
         }

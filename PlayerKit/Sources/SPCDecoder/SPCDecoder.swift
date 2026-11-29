@@ -20,11 +20,34 @@ public final class SPCDecoder {
     private static let signature = Data("SNES-SPC700 Sound File Data".utf8)
 
     private let emulator: OpaquePointer
+    private let firstPassFrames: Int
+    private let loopFrames: Int?
+    private var renderedFrames = 0
+    private var endFrame: Int?
     public let title: String?
     public let game: String?
     public let trackCount: Int
 
-    public var ended: Bool { gme_track_ended(emulator) != 0 }
+    public var loopEnabled: Bool {
+        get { endFrame == nil }
+        set {
+            if newValue {
+                endFrame = nil
+            } else if endFrame == nil {
+                if let loopFrames, renderedFrames > firstPassFrames {
+                    let offset = (renderedFrames - firstPassFrames) % loopFrames
+                    endFrame = renderedFrames + (loopFrames - offset) % loopFrames
+                } else {
+                    endFrame = firstPassFrames
+                }
+            }
+        }
+    }
+
+    public var ended: Bool {
+        if let endFrame, renderedFrames >= endFrame { return true }
+        return gme_track_ended(emulator) != 0
+    }
 
     public init(data: Data, trackIndex: Int = 0) throws {
         let spc = data.starts(with: Self.signature) && data.count >= 0x10180
@@ -51,10 +74,21 @@ public final class SPCDecoder {
         if gme_track_info(opened, &info, Int32(trackIndex)) == nil, let info {
             title = Self.metadata(info.pointee.song)
             game = Self.metadata(info.pointee.game)
+            let intro = Int(info.pointee.intro_length)
+            let loop = Int(info.pointee.loop_length)
+            if intro >= 0, loop > 0 {
+                firstPassFrames = (intro + loop) * Self.sampleRate / 1_000
+                loopFrames = loop * Self.sampleRate / 1_000
+            } else {
+                firstPassFrames = max(1, Int(info.pointee.play_length)) * Self.sampleRate / 1_000
+                loopFrames = nil
+            }
             gme_free_info(info)
         } else {
             title = nil
             game = nil
+            firstPassFrames = 150 * Self.sampleRate
+            loopFrames = nil
         }
         trackCount = count
         emulator = opened
@@ -65,11 +99,22 @@ public final class SPCDecoder {
     }
 
     public func render(into samples: UnsafeMutableBufferPointer<Int16>) throws {
+        let frames = try renderFrames(into: samples)
+        for index in (frames * 2)..<samples.count { samples[index] = 0 }
+    }
+
+    public func renderFrames(into samples: UnsafeMutableBufferPointer<Int16>) throws -> Int {
         precondition(samples.count.isMultiple(of: 2))
-        guard gme_play(emulator, Int32(samples.count), samples.baseAddress) == nil,
+        guard !ended else { return 0 }
+        let capacity = samples.count / 2
+        let frames = endFrame.map { min(capacity, $0 - renderedFrames) } ?? capacity
+        guard frames > 0 else { return 0 }
+        guard gme_play(emulator, Int32(frames * 2), samples.baseAddress) == nil,
               gme_warning(emulator) == nil else {
             throw SPCError.decodeFailed
         }
+        renderedFrames += frames
+        return frames
     }
 
     private static func metadata(_ pointer: UnsafePointer<CChar>?) -> String? {

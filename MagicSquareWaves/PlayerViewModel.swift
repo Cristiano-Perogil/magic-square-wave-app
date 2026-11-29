@@ -11,11 +11,23 @@ import UIKit
 @MainActor
 @Observable
 final class PlayerViewModel {
-    struct Game: Identifiable, Hashable {
+    private enum PlaybackState {
+        case idle, playing, paused, ended
+    }
+
+    private static let loopPreferenceKey = "playback.loopEnabled"
+
+    struct Game: Identifiable, Equatable {
+        let id: String
         let name: String
+        let platform: String
         let tracks: [Track]
         let metadata: AlbumMetadata?
-        var id: String { name }
+    }
+
+    struct Removal {
+        let albumID: String
+        let trackID: String?
     }
 
     struct Notice: Identifiable {
@@ -35,7 +47,7 @@ final class PlayerViewModel {
     private let audio: AudioPlayback
     private let artworkSource = SteamGridDB()
     private var artworkAlbums: [LibraryArtworkAlbum] = []
-    private var artworkAlbumIDsByTrack: [String: String] = [:]
+    @ObservationIgnored private var lastLibraryRevision = -1
     private var artworkURLs: [String: URL] = [:]
     private var artworkRequests: Set<String> = []
     @ObservationIgnored private var artworkAttempts: [String: LibraryArtworkAlbum] = [:]
@@ -45,13 +57,22 @@ final class PlayerViewModel {
     private(set) var hasArtworkKey = ArtworkCredentials.key() != nil
     var artworkChoice: ArtworkChoice?
     private var didLoad = false
-    private var hasPlayback = false
+    private var playbackState = PlaybackState.idle
+    private var hasPlayback: Bool { playbackState != .idle }
     private var playbackToken = UUID()
+    @ObservationIgnored private var isStartingPlayback = false
+    @ObservationIgnored private var pendingPlaybackEvent: AudioPlayback.Event?
 
     private(set) var games: [Game] = []
     private(set) var selection: Track?
-    private(set) var isPlaying = false
+    var isPlaying: Bool { playbackState == .playing }
+    var didFinishPlayback: Bool { playbackState == .ended }
     var playerTrack: Track? { hasPlayback ? selection : nil }
+    private var selectedAlbumID: String?
+    var playingAlbumID: String? { hasPlayback ? selectedAlbumID : nil }
+    private var selectedAlbum: Game? { games.first { $0.id == selectedAlbumID } }
+    var currentAlbumTitle: String { selectedAlbum?.name ?? selection?.game ?? "" }
+    var currentArtworkURL: URL? { selectedAlbumID.flatMap { artworkURLs[$0] } }
     private(set) var isChangingPlayback = false
     private(set) var isLoading = true
     private(set) var isImporting = false
@@ -59,28 +80,37 @@ final class PlayerViewModel {
     var notice: Notice?
     private(set) var queue: [Track] = []
     private(set) var shuffleEnabled = false
+    private(set) var loopEnabled = UserDefaults.standard.object(forKey: PlayerViewModel.loopPreferenceKey) as? Bool ?? true
     private var queuePosition: Int { queue.firstIndex(where: { $0.id == selection?.id }) ?? -1 }
     var canGoPrevious: Bool { selection != nil && (elapsed >= 3 || queuePosition > 0) }
     var canGoNext: Bool { queuePosition >= 0 && queuePosition + 1 < queue.count }
 
-    func setShuffle(_ enabled: Bool, tracks: [Track]? = nil) async {
-        guard !isChangingPlayback else { return }
-        let source = tracks ?? albumTracks()
-        guard !source.isEmpty else { return }
-        shuffleEnabled = enabled
-        if let tracks {
-            queue = enabled ? tracks.shuffled() : tracks
-            if let first = queue.first { await play(first) }
-        } else if let selection {
-            let remaining = source.filter { $0.id != selection.id }
-            queue = enabled ? [selection] + remaining.shuffled() : source
+    func isShuffling(_ game: Game) -> Bool {
+        shuffleEnabled && playingAlbumID == game.id
+    }
+
+    func toggleAlbumShuffle(_ game: Game) async {
+        if isShuffling(game) {
+            await togglePlayback()
+        } else {
+            let playlist = game.tracks.shuffled()
+            guard let first = playlist.first, !isChangingPlayback else { return }
+            await play(first, in: game.id, playlist: playlist)
         }
     }
 
-    private func albumTracks() -> [Track] {
-        guard let selection else { return [] }
-        return games.first(where: { $0.name == selection.game })?.tracks
-            .filter { $0.collection == selection.collection } ?? []
+    func setShuffle(_ enabled: Bool) {
+        guard !isChangingPlayback, let selection, let album = selectedAlbum else { return }
+        shuffleEnabled = enabled
+        queue = enabled ? [selection] + album.tracks.filter { $0.id != selection.id }.shuffled() : album.tracks
+        if hasPlayback { updateNowPlaying() }
+    }
+
+    func setLoopEnabled(_ enabled: Bool) {
+        guard loopEnabled != enabled else { return }
+        loopEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.loopPreferenceKey)
+        Task { await audio.setLoopEnabled(loopEnabled) }
     }
 
     func previous() async {
@@ -119,7 +149,7 @@ final class PlayerViewModel {
         }
     }
 
-    func load() async {
+    func load(prepareCatalog: () async -> Void) async {
         guard !didLoad else { return }
         didLoad = true
         defer { isLoading = false }
@@ -135,38 +165,42 @@ final class PlayerViewModel {
                 showError("Coleção inicial indisponível", error)
             }
         }
+        await prepareCatalog()
         do {
             let tracks = try await refreshLibrary()
             if selection == nil {
                 selection = tracks.first { $0.sourceName == "11a Overworld.spc" }
-                queue = albumTracks()
+                if let selection, let album = games.first(where: { $0.tracks.contains(selection) }) {
+                    selectedAlbumID = album.id
+                    queue = album.tracks
+                }
             }
         } catch {
             showError("Biblioteca indisponível", error)
         }
     }
 
-    func remove(_ tracks: [Track]) async {
+    func remove(_ removal: Removal) async {
         guard !isChangingPlayback else { return }
-        let ids = Set(tracks.map(\.id))
         isChangingPlayback = true
         defer { isChangingPlayback = false }
         do {
-            if let selection, ids.contains(selection.id) {
-                playbackToken = UUID()
-                await audio.stop()
-                self.selection = nil
-                isPlaying = false
-                hasPlayback = false
-                elapsed = 0
-                updateNowPlaying()
-            }
-            try await library.removeTracks(ids: ids)
-            queue.removeAll { ids.contains($0.id) }
-            try await refreshLibrary()
+            try await library.remove(albumID: removal.albumID, trackID: removal.trackID)
         } catch {
             showError("Falha ao remover", error)
         }
+        await refreshFromCatalog()
+    }
+
+    private func clearSelection() async {
+        playbackToken = UUID()
+        selection = nil
+        selectedAlbumID = nil
+        playbackState = .idle
+        elapsed = 0
+        queue = []
+        updateNowPlaying()
+        await audio.stop()
     }
 
     func refreshFromCatalog() async {
@@ -210,58 +244,79 @@ final class PlayerViewModel {
         }
     }
 
-    func play(_ track: Track, restarting: Bool = false) async {
-        guard !isChangingPlayback else { return }
-        if selection == track, hasPlayback, !restarting {
+    func play(
+        _ track: Track, in albumID: String? = nil, restarting: Bool = false, playlist: [Track]? = nil
+    ) async {
+        guard !isChangingPlayback, let id = albumID ?? selectedAlbumID,
+              let album = games.first(where: { $0.id == id }), album.tracks.contains(track) else { return }
+        if selectedAlbumID == id, selection == track, hasPlayback, !restarting, playlist == nil {
             if !isPlaying { await togglePlayback() }
             return
         }
 
-        if !queue.contains(where: { $0.id == track.id }) {
-            let source = games.first(where: { $0.name == track.game })?.tracks
-                .filter { $0.collection == track.collection } ?? [track]
-            queue = shuffleEnabled ? [track] + source.filter { $0.id != track.id }.shuffled() : source
+        let nextQueue: [Track]
+        if let playlist {
+            nextQueue = playlist
+        } else if selectedAlbumID == id, queue.contains(where: { $0.id == track.id }) {
+            nextQueue = queue
+        } else {
+            nextQueue = shuffleEnabled ? [track] + album.tracks.filter { $0.id != track.id }.shuffled() : album.tracks
         }
         isChangingPlayback = true
-        defer { isChangingPlayback = false }
+        isStartingPlayback = true
+        defer {
+            isStartingPlayback = false
+            pendingPlaybackEvent = nil
+            isChangingPlayback = false
+        }
         let token = UUID()
         playbackToken = token
 
         do {
             let file = await library.mediaURL(for: track)
-            try await audio.start(file: file, trackIndex: track.trackIndex) { [weak self] event in
+            try await audio.start(file: file, trackIndex: track.trackIndex, loopEnabled: loopEnabled) { [weak self] event in
                 Task { @MainActor in self?.finished(event, token: token) }
             }
             guard playbackToken == token else { return }
             selection = track
+            selectedAlbumID = id
+            queue = nextQueue
+            if playlist != nil { shuffleEnabled = true }
             elapsed = 0
-            hasPlayback = true
-            isPlaying = true
-            updateNowPlaying()
+            playbackState = .playing
+            if let pendingPlaybackEvent {
+                applyPlaybackEvent(pendingPlaybackEvent)
+            } else {
+                updateNowPlaying()
+            }
         } catch {
+            guard playbackToken == token else { return }
             selection = track
+            selectedAlbumID = id
+            queue = nextQueue
             elapsed = 0
-            isPlaying = false
-            hasPlayback = false
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            playbackState = .idle
+            updateNowPlaying()
             showError("Falha na reprodução", error)
         }
     }
 
     func togglePlayback() async {
         guard !isChangingPlayback, let selection else { return }
-        if isPlaying {
+        switch playbackState {
+        case .playing:
             await pause()
-        } else {
-            guard hasPlayback else {
-                await play(selection)
-                return
-            }
+        case .idle, .ended:
+            await play(selection, restarting: true)
+        case .paused:
             isChangingPlayback = true
             defer { isChangingPlayback = false }
+            let token = playbackToken
             do {
                 try await audio.resume()
-                if hasPlayback { isPlaying = true; updateNowPlaying() }
+                guard playbackToken == token else { return }
+                playbackState = .playing
+                updateNowPlaying()
             } catch {
                 showError("Falha na reprodução", error)
             }
@@ -274,17 +329,17 @@ final class PlayerViewModel {
 
     private func updateNowPlaying() {
         let center = MPNowPlayingInfoCenter.default()
-        guard let selection else {
+        guard hasPlayback, let selection else {
             center.nowPlayingInfo = nil
             return
         }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: selection.title,
-            MPMediaItemPropertyAlbumTitle: selection.game,
+            MPMediaItemPropertyAlbumTitle: currentAlbumTitle,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]
-        if let url = artworkURL(for: selection), let image = UIImage(contentsOfFile: url.path) {
+        if let url = currentArtworkURL, let image = UIImage(contentsOfFile: url.path) {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { @Sendable size in
                 guard size != image.size, size.width > 0, size.height > 0 else { return image }
                 return image.preparingThumbnail(of: size) ?? image
@@ -317,19 +372,27 @@ final class PlayerViewModel {
         let position = await audio.pause()
         guard playbackToken == token, hasPlayback else { return }
         elapsed = position
-        isPlaying = false
+        playbackState = .paused
         updateNowPlaying()
     }
 
     private func finished(_ event: AudioPlayback.Event, token: UUID) {
         guard playbackToken == token else { return }
+        if isStartingPlayback {
+            pendingPlaybackEvent = event
+        } else {
+            applyPlaybackEvent(event)
+        }
+    }
+
+    private func applyPlaybackEvent(_ event: AudioPlayback.Event) {
         playbackToken = UUID()
-        isPlaying = false
-        hasPlayback = false
         switch event {
         case let .ended(position):
+            playbackState = .ended
             elapsed = max(elapsed, position)
         case let .failed(reason):
+            playbackState = .idle
             notice = Notice(title: "Falha na reprodução", message: reason)
         }
         updateNowPlaying()
@@ -338,9 +401,9 @@ final class PlayerViewModel {
     @discardableResult
     private func refreshLibrary() async throws -> [Track] {
         let snapshot = try await library.snapshot()
-        let previousArtwork = playerTrack.flatMap { artworkURL(for: $0) }
         let tracks = snapshot.tracks
-        let metadata = snapshot.metadata
+        guard snapshot.revision >= lastLibraryRevision else { return tracks }
+        lastLibraryRevision = snapshot.revision
         let albums = snapshot.artworkAlbums
         let installed = Set(albums.map(\.id))
         artworkPriority.formIntersection(installed)
@@ -353,29 +416,43 @@ final class PlayerViewModel {
         hasArtworkSnapshot = true
         artworkAlbums = albums
         artworkAttempts = artworkAttempts.filter { installed.contains($0.key) }
-        artworkAlbumIDsByTrack = [:]
         artworkURLs = artworkURLs.filter { installed.contains($0.key) }
         for album in albums {
-            for id in album.trackIDs { artworkAlbumIDsByTrack[id] = album.id }
             if let url = album.imageURL { artworkURLs[album.id] = url }
         }
-        games = Dictionary(grouping: tracks, by: \.game).map { name, tracks in
-            Game(name: name, tracks: tracks.sorted {
-                $0.sourceName == $1.sourceName
-                    ? $0.trackIndex < $1.trackIndex
-                    : $0.sourceName.localizedStandardCompare($1.sourceName) == .orderedAscending
-            }, metadata: tracks.compactMap { metadata[$0.id] }.first)
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        scheduleArtworkLookups()
-        if playerTrack.flatMap({ artworkURL(for: $0) }) != previousArtwork {
-            await refreshNowPlayingArtwork()
+        let tracksByID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+        games = albums.map { album in
+            let members = album.trackIDs.compactMap { tracksByID[$0] }.sorted {
+                let order = $0.sourceName.localizedStandardCompare($1.sourceName)
+                if order != .orderedSame { return order == .orderedAscending }
+                if $0.trackIndex != $1.trackIndex { return $0.trackIndex < $1.trackIndex }
+                return $0.id < $1.id
+            }
+            return Game(id: album.id, name: album.title, platform: album.platform, tracks: members, metadata: album.metadata)
+        }.sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
+        if let selection {
+            if let album = selectedAlbum, album.tracks.contains(selection) {
+                let retained = Set(album.tracks.map(\.id))
+                if shuffleEnabled {
+                    queue.removeAll { !retained.contains($0.id) }
+                    let queued = Set(queue.map(\.id))
+                    queue += album.tracks.filter { !queued.contains($0.id) }.shuffled()
+                } else {
+                    queue = album.tracks
+                }
+                if hasPlayback { updateNowPlaying() }
+            } else {
+                await clearSelection()
+            }
+        }
+        scheduleArtworkLookups()
         return tracks
     }
 
-    func artworkURL(for track: Track) -> URL? {
-        artworkAlbumIDsByTrack[track.id].flatMap { artworkURLs[$0] }
-    }
+    func artworkURL(forAlbumID id: String) -> URL? { artworkURLs[id] }
 
     private func scheduleArtworkLookups() {
         guard hasArtworkKey, artworkLookupTask == nil else { return }
@@ -428,14 +505,12 @@ final class PlayerViewModel {
         }
     }
 
-    func findArtwork(for track: Track) async {
-        guard let album = artworkAlbums.first(where: { $0.trackIDs.contains(track.id) }) else { return }
+    func findArtwork(forAlbumID id: String) async {
+        guard let album = artworkAlbums.first(where: { $0.id == id }) else { return }
         await fetchArtwork(for: album, interactive: true)
     }
 
-    func isLookingUpArtwork(for track: Track) -> Bool {
-        artworkAlbumIDsByTrack[track.id].map { artworkRequests.contains($0) } ?? false
-    }
+    func isLookingUpArtwork(forAlbumID id: String) -> Bool { artworkRequests.contains(id) }
 
     func artworkPreview(for game: SteamGridDB.Game) async -> SteamGridDB.Preview? {
         guard let key = ArtworkCredentials.key(),
@@ -502,7 +577,7 @@ final class PlayerViewModel {
         guard let url = try await library.saveArtwork(jpeg, for: album.id),
               artworkAlbums.contains(where: { $0.id == album.id }) else { return }
         artworkURLs[album.id] = url
-        if let track = playerTrack, artworkAlbumIDsByTrack[track.id] == album.id {
+        if playingAlbumID == album.id {
             await refreshNowPlayingArtwork()
         }
     }
