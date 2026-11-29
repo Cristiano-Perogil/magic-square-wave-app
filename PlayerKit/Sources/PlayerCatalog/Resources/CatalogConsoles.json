@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "consoles": {
+    "snes": true,
+    "nes": true,
+    "megaDrive": false,
+    "masterSystem": false,
+    "nintendo64": false
+  }
+}

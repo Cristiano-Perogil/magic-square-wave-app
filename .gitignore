@@ -1,0 +1,58 @@
+# Xcode build products
+build/
+DerivedData/
+*.app
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.xcarchive
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.profdata
+*.coverage
+
+# Xcode per-user state and local workspace data
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+project.xcworkspace/xcuserdata/
+
+# Swift Package Manager generated files
+.build/
+.swiftpm/xcode/package.xcworkspace/xcuserdata/
+Packages/
+
+# macOS and editor files
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local environment, credentials, signing material
+.env
+.env.*
+!.env.example
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.pfx
+*.key
+*.keystore
+secrets.*
+credentials.*
+
+# Locally supplied music and downloaded archives
+/Super Mario World (EMU)/*.spc
+*.spc
+*.nsf
+*.nsfe
+*.zip
+!/PlayerKit/Tests/PlayerKitTests/Fixtures/*.nsf

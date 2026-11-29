@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["version", "consoles"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "consoles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snes": {"type": "boolean"},
+        "nes": {"type": "boolean"},
+        "megaDrive": {"type": "boolean"},
+        "masterSystem": {"type": "boolean"},
+        "nintendo64": {"type": "boolean"}
+      }
+    }
+  }
+}
