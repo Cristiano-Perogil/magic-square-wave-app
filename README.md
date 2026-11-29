@@ -27,6 +27,16 @@ Magic Square Waves é um player para iPhone dedicado a trilhas de videogames em 
 
 O projeto usa o pacote Swift local `PlayerKit`, incluído neste repositório. No iPhone físico, selecione sua equipe em **Signing & Capabilities** para instalar a partir do Xcode. Com uma conta gratuita e **Personal Team**, o perfil vale sete dias a partir da emissão. Quando vencer, execute o app novamente pelo Xcode mantendo o mesmo identificador para atualizar a instalação e preservar a biblioteca. [Orientações da Apple para contas de desenvolvedor](https://developer.apple.com/help/account/basics/about-your-developer-account/)
 
+## Testes e pull requests
+
+Com o Xcode selecionado, execute na raiz o mesmo comando de testes do GitHub Actions. A suíte padrão usa SPCs sintéticos gerados em memória e uma amostra NSF versionada. A coleção local **Super Mario World (EMU)** é opcional para o app e para os testes unitários.
+
+```sh
+swift test --package-path PlayerKit --enable-code-coverage
+```
+
+Abra PRs de uma branch `feature/…` para `main`. O GitHub exige **Feature branch**, **SwiftLint**, **Dependency review** e **Unit tests**. Os resultados aparecem em Actions e em um comentário no PR aberto. A validação de interface no simulador e os testes com os ZIPs originais do Wii são executados à parte. [Guia da validação no GitHub](.github/CONFIGURACAO.md) · [Testes e amostras](SDD_Player_VGM.md#testes-e-arquivos-de-referência)
+
 ## Capas do SteamGridDB
 
 Em **Configurações → Capas do SteamGridDB**, abra a página da API do SteamGridDB, gere uma chave pessoal e cole-a no campo seguro do app. A chave fica no Chaves do iOS. [Página da API](https://www.steamgriddb.com/profile/preferences/api)

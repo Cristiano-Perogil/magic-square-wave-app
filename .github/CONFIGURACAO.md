@@ -1,22 +1,21 @@
 # Proteção da main
 
-O workflow executa em todo PR para `main`: o check **Feature branch** reprova origens fora de `feature/`. É necessário executá-lo também para branches inválidas; filtrá-las no gatilho deixaria o check obrigatório pendente. Os demais jobs também executam. O resumo de resultados e arquivos alterados aparece na execução do Actions e em um comentário atualizado no PR, inclusive em caso de falha. O comentário lista arquivos e estatísticas, não descreve semanticamente as alterações.
+O ruleset ativo **Check Code Quality** se aplica à branch padrão `main`. Ele exige pull request, branch atualizada com a base e os checks **Feature branch**, **SwiftLint**, **Dependency review** e **Unit tests**. O ruleset bloqueia exclusões e force pushes e tem zero aprovações obrigatórias no fluxo padrão. A lista de bypass está vazia.
 
-## Configuração no GitHub
+## Workflows
 
-Depois de publicar estes arquivos e executar um PR, um administrador deve:
+- **PR checks** roda na abertura, reabertura, edição e atualização de PRs para `main`. O gatilho aceita qualquer branch de origem para que **Feature branch** possa reprovar nomes que não comecem por `feature/`. **Checks summary** lista o resultado dos jobs e os arquivos alterados na execução do Actions. [Workflow de validação](workflows/pr-checks.yml)
+- **PR checks comment** roda após a conclusão de **PR checks**. Vincula o SHA e o repositório de origem a um único PR aberto e cria ou atualiza o comentário, com link para a execução e estatísticas por arquivo. Está na branch padrão e usa `pull-requests: write` sem executar código do PR. Falhas de publicação aparecem nesse workflow. [Workflow de comentário](workflows/pr-comment.yml)
 
-1. Em **Settings → Code security**, habilitar o dependency graph e, se necessário, GitHub Advanced Security para usar dependency review em repositório privado. Verifique a disponibilidade no plano do repositório.
-2. Em **Settings → Branches**, crie uma regra para `main`. Exija PR e desative a exigência de aprovações e de aprovação de code owners. Aplique a regra também a administradores e bloqueie force pushes e exclusões.
-3. Exija os checks **Feature branch**, **SwiftLint**, **Dependency review** e **Unit tests**, e exija que a branch esteja atualizada antes do merge. Escolha os checks produzidos por GitHub Actions. Eles aparecem após a primeira execução. Não exija o job de comentário para liberar o merge.
-4. Em **Settings → Actions → General**, confirme que Actions está habilitado. O workflow de comentário usa `pull-requests: write` e deve existir na branch padrão para que o evento `workflow_run` o execute. Depois de integrar os arquivos, abra ou atualize um PR e confira o comentário na aba Conversation. PRs anteriores podem precisar de uma nova execução dos checks.
-5. Teste um PR de `feature/` e um de outra branch: confirme que os checks são exigidos, que a branch inválida é bloqueada e que push direto não é permitido. Revise permissões de bypass para evitar que os checks sejam ignorados.
+Os quatro checks obrigatórios passaram no PR de implantação, que também recebeu o comentário automático. [PR #1](https://github.com/Cristiano-Perogil/magic-square-wave-app/pull/1) · [Execução](https://github.com/Cristiano-Perogil/magic-square-wave-app/actions/runs/46290834185) · [Comentário](https://github.com/Cristiano-Perogil/magic-square-wave-app/pull/1#issuecomment-7259585173)
 
-O comentário é criado por um workflow separado, após a conclusão dos checks, sem executar código do PR com permissões de escrita. Ele associa o resultado ao commit atual do PR; execuções antigas e associações ambíguas são ignoradas. Falhas ao publicar o comentário aparecem em Actions, no workflow **PR checks comment**.
+## Cobertura e análise
 
-## Limites dos checks
+- **Unit tests** roda a suíte padrão de `PlayerKit` com `--enable-code-coverage`. As amostras SPC são sintéticas. Os testes de interface e as integrações opcionais com áudio real têm execução própria. [Comandos do SDD](../SDD_Player_VGM.md#comandos-e-critério-de-aceite)
+- **SwiftLint** usa as regras padrão e os limites locais para `type_body_length` e `large_tuple`. Erros reprovam o check. A versão vem do Homebrew no runner. [Configuração do SwiftLint](../.swiftlint.yml)
+- **Dependency review** reprova vulnerabilidades conhecidas a partir de `low` nas mudanças de dependências reconhecidas pelo GitHub. A revisão das bibliotecas C/C++ incorporadas ao repositório é feita separadamente. Em repositórios privados, confira os pré-requisitos do plano e do grafo de dependências em **Settings → Code security**.
+- O ruleset configura **GitHub Code Quality** para bloquear achados com severidade de erro. A regra de cobertura tem mínimo de 90% das linhas e queda máxima configurada em 100 pontos percentuais. O YAML gera a cobertura no runner. Aplicar o limite aos PRs depende do envio de um relatório ao Code Quality, etapa ausente no workflow atual. [Como o GitHub aplica limites de cobertura](https://docs.github.com/en/code-security/how-tos/maintain-quality-code/restrict-code-coverage)
 
-Todos os testes de `PlayerKit` precisam passar. A coleta de cobertura fica habilitada, mas não há exigência de 100% de cobertura; testes de interface não estão incluídos. SwiftLint usa suas regras padrão e falha em erros, não em avisos. Dependency review verifica vulnerabilidades conhecidas em mudanças de dependências detectadas pelo GitHub; não audita todo o código nem bibliotecas C/C++ incorporadas ao repositório. Configure também alertas de segurança e revisão periódica dessas bibliotecas. A instalação do SwiftLint via Homebrew depende da versão disponível no runner.
+## Manutenção
 
-
-Para validar a proteção, abra um PR de uma branch `feature/` com uma alteração de teste e confira os quatro checks e o comentário automático antes do merge.
+Em **Settings → Rulesets**, edite o ruleset existente para alinhar os checks obrigatórios quando o nome de um job mudar. Mantenha **Checks summary** e **PR checks comment** como relatórios. Ao alterar permissões ou gatilhos, confira em um PR de `feature/` os checks e o comentário na aba Conversation. Para validar a regra de nomenclatura, confira que o check **Feature branch** registra uma falha em um PR de outra branch.
