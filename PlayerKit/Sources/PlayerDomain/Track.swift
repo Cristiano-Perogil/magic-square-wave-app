@@ -37,11 +37,13 @@ public struct ImportReport: Sendable {
 
 public struct AlbumMetadata: Codable, Hashable, Sendable {
     public let title: String
+    public let alternativeTitle: String?
     public let releaseDate: String?
     public let manufacturer: String?
     public let platform: String
-    public init(title: String, releaseDate: String?, manufacturer: String?, platform: String) {
+    public init(title: String, releaseDate: String?, manufacturer: String?, platform: String, alternativeTitle: String? = nil) {
         self.title = title
+        self.alternativeTitle = alternativeTitle
         self.releaseDate = releaseDate
         self.manufacturer = manufacturer
         self.platform = platform

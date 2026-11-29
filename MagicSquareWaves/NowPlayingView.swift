@@ -1,5 +1,31 @@
 import PlayerDomain
 import SwiftUI
+import UIKit
+
+struct AlbumCover: View {
+    let url: URL?
+    var cornerRadius: CGFloat = 19
+    @State private var loaded: (url: URL, image: UIImage)?
+
+    var body: some View {
+        ConsoleCover()
+            .overlay {
+                if let loaded, loaded.url == url {
+                    Image(uiImage: loaded.image)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .clipShape(.rect(cornerRadius: cornerRadius))
+            .task(id: url) {
+                loaded = nil
+                if let url, let image = UIImage(contentsOfFile: url.path) {
+                    loaded = (url, image)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
 
 struct ConsoleCover: View {
     var body: some View {
@@ -43,9 +69,37 @@ struct PlaybackButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(model.isChangingPlayback)
         .accessibilityLabel(model.isPlaying ? "Pausar" : "Reproduzir")
         .accessibilityIdentifier(large ? "now-playing-transport" : "mini-player-transport")
+    }
+}
+
+struct TrackNavigationButton: View {
+    enum Direction {
+        case previous, next
+    }
+
+    let model: PlayerViewModel
+    let direction: Direction
+    var large = false
+
+    var body: some View {
+        Button {
+            Task {
+                switch direction {
+                case .previous: await model.previous()
+                case .next: await model.next()
+                }
+            }
+        } label: {
+            Image(systemName: direction == .previous ? "backward.fill" : "forward.fill")
+                .font(.system(size: large ? 25 : 17, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!(direction == .previous ? model.canGoPrevious : model.canGoNext))
+        .accessibilityLabel(direction == .previous ? "Faixa anterior" : "Próxima faixa")
     }
 }
 
@@ -58,100 +112,138 @@ struct NowPlayingView: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geometry in
-                VStack(alignment: .center, spacing: 10) {
-                    ConsoleCover()
-                        .aspectRatio(1, contentMode: .fit)
-                        .frame(width: max(80, min(320, geometry.size.width - 48, geometry.size.height * 0.40)))
-                    ScrollingTitle(title: track.title)
-                        .font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityFocused($focusTitle)
-                    Text(track.game)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(1)
-                    Text(Duration.seconds(model.elapsed).formatted(.time(pattern: .minuteSecond)))
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Tempo decorrido")
-                        .accessibilityIdentifier("playback-elapsed")
-                        .accessibilityValue(Duration.seconds(model.elapsed).formatted(.units(allowed: [.minutes, .seconds])))
-                    Text("Reprodução contínua")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    HStack(spacing: 20) {
-                        Button { Task { await model.previous() } } label: {
-                            Image(systemName: "backward.end.fill").frame(width: 44, height: 44)
-                        }
-                        .disabled(!model.canGoPrevious || model.isChangingPlayback)
-                        .accessibilityLabel("Faixa anterior")
-                        PlaybackButton(model: model, large: true)
-                        Button { Task { await model.next() } } label: {
-                            Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
-                        }
-                        .disabled(!model.canGoNext || model.isChangingPlayback)
-                        .accessibilityLabel("Próxima faixa")
-                    }
-                    Button {
-                        Task { await model.setShuffle(!model.shuffleEnabled) }
-                    } label: {
-                        Label("Aleatório", systemImage: "shuffle")
-                            .foregroundStyle(model.shuffleEnabled ? .mint : .secondary)
-                    }
-                    .accessibilityValue(model.shuffleEnabled ? "Ativado" : "Desativado")
+                let sideBySide = geometry.size.width > geometry.size.height
+                let layout = sideBySide ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 16))
+                layout {
+                    artwork
+                        .frame(maxWidth: sideBySide ? geometry.size.width * 0.38 : .infinity)
+                    controls
+                        .frame(maxWidth: 420)
+                        .layoutPriority(1)
                 }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 20)
+            }
+            .background {
+                LinearGradient(colors: [Color(red: 0.08, green: 0.22, blue: 0.25), .black],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
             }
             .navigationTitle("Agora reproduzindo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fechar", systemImage: "xmark") { dismiss() }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Fechar", systemImage: "chevron.down") { dismiss() }
                         .accessibilityIdentifier("close-now-playing")
                 }
             }
         }
         .task { focusTitle = true }
     }
-}
 
+    private var artwork: some View {
+        GeometryReader { geometry in
+            let side = min(360, geometry.size.width, geometry.size.height)
+            AlbumCover(url: model.artworkURL(for: track))
+                .frame(width: side, height: side)
+                .shadow(color: .black.opacity(0.28), radius: 16, y: 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                ScrollingTitle(title: track.title)
+                    .id(track.id)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($focusTitle)
+                    .accessibilityIdentifier("now-playing-title")
+                Text(track.game)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Text(Duration.seconds(model.elapsed).formatted(.time(pattern: .minuteSecond)))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Tempo decorrido")
+                .accessibilityIdentifier("playback-elapsed")
+                .accessibilityValue(Duration.seconds(model.elapsed).formatted(.units(allowed: [.minutes, .seconds])))
+
+            HStack(spacing: 0) {
+                TrackNavigationButton(model: model, direction: .previous, large: true)
+                    .frame(maxWidth: .infinity)
+                PlaybackButton(model: model, large: true)
+                    .frame(maxWidth: .infinity)
+                TrackNavigationButton(model: model, direction: .next, large: true)
+                    .frame(maxWidth: .infinity)
+            }
+
+            HStack {
+                Spacer()
+                Button {
+                    Task { await model.setShuffle(!model.shuffleEnabled) }
+                } label: {
+                    Label("Aleatório", systemImage: "shuffle")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(model.shuffleEnabled ? Color.mint.opacity(0.18) : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(model.shuffleEnabled ? .mint : .secondary)
+                .accessibilityValue(model.shuffleEnabled ? "Ativado" : "Desativado")
+                Spacer()
+            }
+        }
+    }
+}
 
 private struct ScrollingTitle: View {
     let title: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var textWidth: CGFloat = 0
-    @ScaledMetric(relativeTo: .largeTitle) private var height: CGFloat = 48
+    @State private var start = Date()
+    @ScaledMetric(relativeTo: .title) private var height: CGFloat = 36
 
     var body: some View {
         GeometryReader { geometry in
-            let overflow = max(0, textWidth - geometry.size.width)
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || overflow == 0)) { timeline in
-                let gap: CGFloat = 48
-                let distance = textWidth + gap
-                let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: max(1, Double(distance / 35)))
-                let offset = reduceMotion || overflow == 0 ? 0 : CGFloat(phase) * 35
-                HStack(spacing: gap) {
-                    Text(title)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .background {
-                            GeometryReader { textGeometry in
-                                Color.clear.onAppear { textWidth = textGeometry.size.width }
-                                    .onChange(of: textGeometry.size.width) { _, width in textWidth = width }
+            if reduceMotion {
+                Text(title)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            } else {
+                let scrolls = textWidth > geometry.size.width
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !scrolls)) { timeline in
+                    let gap: CGFloat = 32
+                    let distance = textWidth + gap
+                    let traveled = CGFloat(max(0, timeline.date.timeIntervalSince(start))) * 35
+                    let offset = scrolls ? traveled.truncatingRemainder(dividingBy: distance) : 0
+                    HStack(spacing: gap) {
+                        Text(title)
+                            .fixedSize()
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                                textWidth = width
+                                start = Date()
                             }
+                        if scrolls {
+                            Text(title).fixedSize()
                         }
-                    if overflow > 0 && !reduceMotion {
-                        Text(title).lineLimit(1).fixedSize().accessibilityHidden(true)
                     }
+                    .offset(x: -offset)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
                 }
-                .offset(x: -offset)
-                .frame(width: geometry.size.width, alignment: overflow > 0 ? .leading : .center)
             }
-            .clipped()
         }
+        .font(.title.bold())
         .frame(height: height)
+        .clipped()
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
     }
 }

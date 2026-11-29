@@ -55,11 +55,12 @@ public final class CatalogClient {
     public func refreshLibraryStatus() async {
         let revision = libraryRevision
         do {
-            try await library.linkCatalogAlbum(
+            let linked = try await library.linkCatalogAlbum(
                 "zophar:/music/nintendo-snes-spc/super-mario-world", toLocalCollection: "Super Mario World (EMU)"
             )
             let albums = try await library.catalogAlbums()
             if revision == libraryRevision { installed = albums }
+            if linked { libraryRevision += 1 }
         } catch {
             // Library access is retried on the next visit. An import reports its own error.
         }
@@ -109,7 +110,8 @@ public final class CatalogClient {
             states[game.id] = .importing
             let report = try await library.importCatalogArchive(file, id: game.id, title: game.title, metadata: AlbumMetadata(
                 title: game.title, releaseDate: album.releaseDate ?? game.year,
-                manufacturer: album.publisher ?? game.developer, platform: game.console.name
+                manufacturer: album.publisher ?? game.developer, platform: game.console.name,
+                alternativeTitle: game.alternativeTitle
             ))
             installed[game.id] = report.issues
             states.removeValue(forKey: game.id)

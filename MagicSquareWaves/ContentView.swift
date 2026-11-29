@@ -1,6 +1,7 @@
 import PlayerCatalog
 import PlayerDomain
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
@@ -12,6 +13,7 @@ struct ContentView: View {
     @State private var showingImporter = false
     @State private var showingPlayer = false
     @State private var pendingRemoval: [Track] = []
+    @State private var libraryPath: [String] = []
 
     var body: some View {
         TabView {
@@ -25,14 +27,14 @@ struct ContentView: View {
                 CatalogView(catalog: catalog)
             }
             Tab("Configurações", systemImage: "gearshape") {
-                placeholder("Configurações", icon: "gearshape", description: "Ainda não há opções disponíveis.")
+                ArtworkSettingsView(model: model)
             }
         }
-        .tabViewBottomAccessory {
-            if let track = model.selection {
+        .modifier(MiniPlayerAccessory(isEnabled: model.playerTrack != nil) {
+            if let track = model.playerTrack {
                 miniPlayer(track)
             }
-        }
+        })
         .tint(.mint)
         .fileImporter(
             isPresented: $showingImporter,
@@ -41,9 +43,28 @@ struct ContentView: View {
         ) { result in
             Task { await model.importFiles(result) }
         }
-        .sheet(isPresented: $showingPlayer, onDismiss: { focusMiniPlayer = true }) {
-            if let track = model.selection {
+        .sheet(isPresented: $showingPlayer, onDismiss: {
+            focusMiniPlayer = model.playerTrack != nil
+        }) {
+            if let track = model.playerTrack {
                 NowPlayingView(model: model, track: track)
+            }
+        }
+        .sheet(item: $model.artworkChoice) { choice in
+            NavigationStack {
+                List(choice.games) { game in
+                    ArtworkSuggestionRow(game: game, model: model) { grid in
+                        model.artworkChoice = nil
+                        Task { await model.chooseArtwork(game, grid: grid, for: choice.album) }
+                    }
+                }
+                .navigationTitle("Selecionar jogo")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancelar") { model.artworkChoice = nil }
+                    }
+                }
             }
         }
         .sheet(item: $model.notice) { notice in
@@ -63,12 +84,11 @@ struct ContentView: View {
                 }
             }
         }
-        .confirmationDialog("Remover da biblioteca?", isPresented: Binding(
+        .alert("Remover da biblioteca?", isPresented: Binding(
             get: { !pendingRemoval.isEmpty },
             set: { if !$0 { pendingRemoval = [] } }
-        ), titleVisibility: .visible) {
+        ), presenting: pendingRemoval) { tracks in
             Button("Remover", role: .destructive) {
-                let tracks = pendingRemoval
                 pendingRemoval = []
                 Task {
                     await model.remove(tracks)
@@ -76,7 +96,7 @@ struct ContentView: View {
                 }
             }
             Button("Cancelar", role: .cancel) { pendingRemoval = [] }
-        } message: {
+        } message: { _ in
             Text("As faixas selecionadas serão removidas do dispositivo.")
         }
         .task {
@@ -99,10 +119,19 @@ struct ContentView: View {
                 Task { await model.setInForeground(phase == .active) }
             }
         }
+        .onChange(of: model.playerTrack) { _, track in
+            if track == nil { showingPlayer = false }
+        }
+        .onChange(of: model.games) { _, games in
+            let existing = Set(games.map(\.id))
+            if libraryPath.contains(where: { !existing.contains($0) }) {
+                libraryPath.removeAll()
+            }
+        }
     }
 
     private var library: some View {
-        NavigationStack {
+        NavigationStack(path: $libraryPath) {
             Group {
                 if model.isLoading {
                     ProgressView("Carregando biblioteca")
@@ -155,7 +184,7 @@ struct ContentView: View {
 
     private func gameCard(_ game: PlayerViewModel.Game) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            ConsoleCover()
+            AlbumCover(url: game.tracks.lazy.compactMap { model.artworkURL(for: $0) }.first)
                 .aspectRatio(1, contentMode: .fit)
             Text(game.name)
                 .font(.headline)
@@ -168,23 +197,29 @@ struct ContentView: View {
     }
 
     private func gameDetail(_ game: PlayerViewModel.Game) -> some View {
-        List {
+        let metadata = [game.metadata?.releaseDate, game.metadata?.manufacturer, game.metadata?.platform]
+            .compactMap { $0 }
+        let platform = game.tracks.first?.storageName.hasSuffix(".spc") == true ? "Super Nintendo" : "NES / Famicom"
+
+        return List {
             Section {
                 VStack(spacing: 12) {
-                    ConsoleCover().aspectRatio(1, contentMode: .fit).frame(maxWidth: 240)
-                    Text(game.name).font(.title2.bold()).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-                    Text(([game.metadata?.releaseDate, game.metadata?.manufacturer, game.metadata?.platform].compactMap { $0 }).isEmpty
-                         ? (game.tracks.first?.sourceName.lowercased().hasSuffix(".spc") == true ? "Super Nintendo" : "NES / Famicom")
-                         : [game.metadata?.releaseDate, game.metadata?.manufacturer, game.metadata?.platform].compactMap { $0 }.joined(separator: " · "))
+                    AlbumCover(url: game.tracks.lazy.compactMap { model.artworkURL(for: $0) }.first)
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: 240)
+                    Text(game.name)
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text(metadata.isEmpty ? platform : metadata.joined(separator: " · "))
                         .foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity).padding(.vertical)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical)
                 Button {
                     Task { await model.setShuffle(true, tracks: game.tracks) }
                 } label: {
                     Label("Reproduzir aleatoriamente", systemImage: "shuffle")
-                }
-                Button("Remover álbum", systemImage: "trash", role: .destructive) {
-                    pendingRemoval = game.tracks
                 }
             }
             ForEach(collections(for: game), id: \.name) { collection in
@@ -216,6 +251,36 @@ struct ContentView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if model.hasArtworkKey, let track = game.tracks.first,
+                       model.artworkURL(for: track) == nil, track.game != "Sem jogo identificado" {
+                        let searching = model.isLookingUpArtwork(for: track)
+                        Button(searching ? "Buscando capa…" : "Buscar capa", systemImage: "photo") {
+                            Task { await model.findArtwork(for: track) }
+                        }
+                        .disabled(searching)
+                    }
+                    Button(role: .destructive) {
+                        pendingRemoval = game.tracks
+                    } label: {
+                        Label {
+                            Text("Remover álbum")
+                        } icon: {
+                            if let icon = UIImage(systemName: "trash") {
+                                Image(uiImage: icon.withTintColor(.systemRed, renderingMode: .alwaysOriginal))
+                                    .renderingMode(.original)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Opções do álbum", systemImage: "ellipsis")
+                        .labelStyle(.iconOnly)
+                }
+                .accessibilityIdentifier("album-options")
+            }
+        }
     }
 
     private func collections(for game: PlayerViewModel.Game) -> [(name: String?, tracks: [Track])] {
@@ -229,7 +294,8 @@ struct ContentView: View {
                 showingPlayer = true
             } label: {
                 HStack(spacing: 10) {
-                    ConsoleCover().frame(width: 38, height: 38)
+                    AlbumCover(url: model.artworkURL(for: track), cornerRadius: 6)
+                        .frame(width: 38, height: 38)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(track.title).font(.subheadline.weight(.semibold))
                         if !typeSize.isAccessibilitySize {
@@ -248,6 +314,7 @@ struct ContentView: View {
             .accessibilityFocused($focusMiniPlayer)
 
             PlaybackButton(model: model)
+            TrackNavigationButton(model: model, direction: .next)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
@@ -257,6 +324,57 @@ struct ContentView: View {
         NavigationStack {
             ContentUnavailableView(title, systemImage: icon, description: Text(description))
                 .navigationTitle(title)
+        }
+    }
+}
+
+private struct MiniPlayerAccessory<Accessory: View>: ViewModifier {
+    let isEnabled: Bool
+    @ViewBuilder let accessory: () -> Accessory
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: isEnabled, content: accessory)
+        } else {
+            content.tabViewBottomAccessory {
+                if isEnabled { accessory() }
+            }
+        }
+    }
+}
+
+private struct ArtworkSuggestionRow: View {
+    let game: SteamGridDB.Game
+    let model: PlayerViewModel
+    let select: (SteamGridDB.Grid?) -> Void
+    @State private var preview: SteamGridDB.Preview?
+
+    var body: some View {
+        Button {
+            select(preview?.grid)
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if let preview, let image = UIImage(data: preview.jpeg) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    } else {
+                        ConsoleCover()
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .clipShape(.rect(cornerRadius: 8))
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(game.name).foregroundStyle(.primary)
+                    if let year = game.year {
+                        Text(String(year)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .task(id: game.id) {
+            preview = await model.artworkPreview(for: game)
         }
     }
 }

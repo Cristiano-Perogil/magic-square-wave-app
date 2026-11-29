@@ -237,18 +237,26 @@ private func zip(_ entries: [(String, Data)], compression: UInt32 = 6) throws ->
         let metadata = AlbumMetadata(title: "Álbum", releaseDate: "1990", manufacturer: "Nintendo", platform: "SNES")
         _ = try await store.importCatalogArchive(archive, id: id, title: "Álbum", metadata: metadata)
         let tracks = try await store.tracks()
+        let album = try #require(try await store.artworkAlbums(for: tracks).first)
+        let cover = try #require(try await store.saveArtwork(Data([1, 2, 3]), for: album.id))
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        #expect(try await reopened.artworkAlbums(for: tracks).first?.imageURL == cover)
         let urls = await withTaskGroup(of: URL.self, returning: [URL].self) { group in
             for track in tracks { group.addTask { await store.mediaURL(for: track) } }
             var result: [URL] = []
             for await url in group { result.append(url) }
             return result
         }
-        try await store.removeTracks(ids: Set(tracks.map(\.id)))
+        let first = try #require(tracks.first)
+        try await store.removeTracks(ids: [first.id])
+        #expect(FileManager.default.fileExists(atPath: cover.path))
+        try await store.removeTracks(ids: Set(tracks.dropFirst().map(\.id)))
         #expect(urls.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
-        let reopened = LibraryStore(root: root.appending(path: "Library"))
-        #expect(try await reopened.tracks().isEmpty)
-        #expect(try await reopened.catalogAlbums()[id] == nil)
-        #expect(try await reopened.metadataByTrackID().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: cover.path))
+        #expect(try await store.saveArtwork(Data([1, 2, 3]), for: album.id) == nil)
+        #expect(try await store.tracks().isEmpty)
+        #expect(try await store.catalogAlbums()[id] == nil)
+        #expect(try await store.metadataByTrackID().isEmpty)
         let metadataFolder = root.appending(path: "Library/AlbumMetadata")
         #expect(try FileManager.default.contentsOfDirectory(atPath: metadataFolder.path).isEmpty)
     }

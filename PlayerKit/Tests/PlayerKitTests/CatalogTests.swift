@@ -4,6 +4,58 @@ import Foundation
 import SwiftData
 import Testing
 
+@Test func artworkMatchesConsoleAndReleaseYearAfterNormalizingTitles() throws {
+    let lookup = ArtworkMatch(title: "Little Mermaid, The", alternativeTitle: "Little Mermaid - Ningyo Hime",
+                              platform: "NES / Famicom", releaseDate: "Jul 19th, 1991")
+    #expect(lookup.queries.first == "The Little Mermaid")
+    let games = try decodeArtworkGames("""
+        [
+          {"id":1,"name":"Disney’s The Little Mermaid (Game Boy)","release_date":678844800},
+          {"id":2,"name":"The Little Mermaid","release_date":678844800},
+          {"id":3,"name":"The Little Mermaid","release_date":741571200}
+        ]
+        """)
+    #expect(lookup.automaticCandidate(in: games)?.id == 2)
+    #expect(lookup.rankedSuggestions(in: games).first?.id == 2)
+}
+
+@Test func artworkNormalizesSuperscriptAndKeepsAmbiguousSuggestionsManual() throws {
+    let lookup = ArtworkMatch(title: "Super Mario Bros. ³", alternativeTitle: nil,
+                              platform: "NES", releaseDate: "1988")
+    let games = try decodeArtworkGames("""
+        [
+          {"id":1,"name":"Super Mario Bros. 3 (Famicom)"},
+          {"id":2,"name":"Super Mario Bros. 2"},
+          {"id":3,"name":"Super Mario Bros. 3 (NES)"}
+        ]
+        """)
+    #expect(lookup.queries == ["Super Mario Bros. 3"])
+    #expect(lookup.automaticCandidate(in: Array(games.prefix(2)))?.id == 1)
+    #expect(lookup.automaticCandidate(in: games) == nil)
+}
+
+@Test func artworkTreatsPossessivePrefixesUniformlyAndRequiresOtherEvidence() throws {
+    let candidates = try decodeArtworkGames("""
+        [
+          {"id":1,"name":"Aster’s The Falcon Drift (NES)"},
+          {"id":2,"name":"Orion’s The Falcon Drift (Game Boy)"},
+          {"id":3,"name":"Studio’s The Falcon Drift"}
+        ]
+        """)
+    let lookup = ArtworkMatch(title: "Falcon Drift, The", alternativeTitle: nil, platform: "NES", releaseDate: nil)
+    #expect(lookup.automaticCandidate(in: candidates)?.id == 1)
+    #expect(lookup.automaticCandidate(in: [candidates[2]]) == nil)
+
+    let branded = ArtworkMatch(title: "Orion’s The Falcon Drift", alternativeTitle: nil, platform: "NES", releaseDate: nil)
+    #expect(branded.automaticCandidate(in: [candidates[0]]) == nil)
+}
+
+private func decodeArtworkGames(_ json: String) throws -> [SteamGridDB.Game] {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    return try decoder.decode([SteamGridDB.Game].self, from: Data(json.utf8))
+}
+
 @Test func catalogEnablesOnlyConfiguredConsoles() throws {
     #expect(try CatalogConfiguration.load() == [.snes, .nes])
     let config = Data(#"{"version":1,"consoles":{"snes":false,"nes":true,"masterSystem":true}}"#.utf8)
