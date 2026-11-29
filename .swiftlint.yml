@@ -1,0 +1,8 @@
+# Existing large types and archive metadata are tracked as warnings; new errors
+# remain blocking while the code is gradually split into smaller components.
+type_body_length:
+  warning: 300
+  error: 550
+large_tuple:
+  warning: 2
+  error: 6

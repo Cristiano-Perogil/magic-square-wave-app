@@ -19,8 +19,12 @@ public struct ArtworkMatch: Sendable {
     private static let platformSuffix: NSRegularExpression = {
         let names = platformNames.keys.sorted { $0.count > $1.count }
             .map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
-        return try! NSRegularExpression(pattern: #"(?i)(?:\s*[\[(]\s*("# + names
-            + #")\s*[\])]|(?:\s+|\s*[-–—:]\s*)("# + names + #"))\s*$"#)
+        do {
+            return try NSRegularExpression(pattern: #"(?i)(?:\s*[\[(]\s*("# + names
+                + #")\s*[\])]|(?:\s+|\s*[-–—:]\s*)("# + names + #"))\s*$"#)
+        } catch {
+            preconditionFailure("Invalid platform pattern: \(error)")
+        }
     }()
 
     public let queries: [String]

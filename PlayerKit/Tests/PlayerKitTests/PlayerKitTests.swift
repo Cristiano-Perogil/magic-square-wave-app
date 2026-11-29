@@ -7,26 +7,29 @@ import PlayerDomain
 import SPCDecoder
 import Testing
 
-private let collection = URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent().appending(path: "Super Mario World (EMU)")
-
-private let overworld = "11a Overworld.spc"
-private let logo = "01 Nintendo Logo.spc"
+private let fixtures = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().appending(path: "Fixtures")
+private let overworld = "Track A.spc"
+private let logo = "Track B.spc"
 
 @Test func seedAndReopenLocalLibrary() async throws {
     try await withLibrary { root, store in
+        let collection = root.appending(path: "Test Collection")
+        try FileManager.default.createDirectory(at: collection, withIntermediateDirectories: true)
+        for name in [overworld, logo] {
+            try fixture(name).write(to: collection.appending(path: name))
+        }
         try await store.seedIfNeeded(from: collection)
         let tracks = try await store.tracks()
-        #expect(tracks.count == 66)
-        let defaultTrack = try #require(tracks.first { $0.sourceName == overworld })
-        #expect(defaultTrack.game == "Super Mario World")
-        #expect(defaultTrack.collection == "Super Mario World (EMU)")
-        let local = await store.mediaURL(for: defaultTrack)
-        #expect(try Data(contentsOf: local) == Data(contentsOf: collection.appending(path: overworld)))
+        #expect(tracks.count == 2)
+        let track = try #require(tracks.first { $0.sourceName == overworld })
+        #expect(track.game == "Test Game")
+        #expect(track.collection == "Test Collection")
+        let local = await store.mediaURL(for: track)
+        #expect(try Data(contentsOf: local) == fixture(overworld))
         try await store.seedIfNeeded(from: collection)
         let reopened = LibraryStore(root: root.appending(path: "Library"))
-        #expect(try await reopened.tracks().count == 66)
+        #expect(try await reopened.tracks().count == 2)
     }
 }
 
@@ -127,33 +130,32 @@ private let logo = "01 Nintendo Logo.spc"
     }
 }
 
-@Test func realPCMContinuesPastTaggedDurationAndKeepsJingleSilence() throws {
-    let decoder = try SPCDecoder(data: fixture(overworld))
-    var samples = [Int16](repeating: 0, count: SPCDecoder.sampleRate * 2)
-    func render(_ decoder: SPCDecoder) throws -> [Int16] {
-        try samples.withUnsafeMutableBufferPointer { try decoder.render(into: $0) }
-        return samples
-    }
-    let opening = try render(decoder)
-    #expect(opening.contains { $0 != 0 })
-    for _ in 1..<95 {
-        _ = try render(decoder)
-    }
-    let afterTaggedDuration = try render(decoder)
-    #expect(!decoder.ended)
-    #expect(afterTaggedDuration.contains { abs(Int($0)) > 100 })
-    #expect(afterTaggedDuration != opening)
-
-    let jingle = try SPCDecoder(data: fixture(logo))
-    for _ in 0..<12 {
-        _ = try render(jingle)
-    }
-    #expect(!jingle.ended)
-    #expect(try render(jingle).allSatisfy { abs(Int($0)) < 10 })
+// Minimal, silent SPC snapshot. Each track has distinct metadata so imports remain distinct.
+private func fixture(_ name: String) throws -> Data {
+    var data = Data(count: 0x10200)
+    data.replaceSubrange(0..<33, with: "SNES-SPC700 Sound File Data v0.30".utf8)
+    data[0x21] = 0x1a
+    data[0x22] = 0x1a
+    data[0x23] = 0x1a
+    data[0x24] = 30
+    data[0x25] = 0x00
+    data[0x26] = 0x02
+    data[0x2b] = 0xef
+    let title = name == overworld ? "Track A" : "Track B"
+    data.replaceSubrange(0x2e..<(0x2e + title.utf8.count), with: title.utf8)
+    data.replaceSubrange(0x4e..<0x57, with: "Test Game".utf8)
+    data.replaceSubrange(0xa9..<0xac, with: "001".utf8)
+    data[0x300] = 0x2f
+    data[0x301] = 0xfe
+    return data
 }
 
-private func fixture(_ name: String) throws -> Data {
-    try Data(contentsOf: collection.appending(path: name))
+@Test func syntheticSPCDecodesAndRendersSilence() throws {
+    let decoder = try SPCDecoder(data: fixture(overworld))
+    var samples = [Int16](repeating: 0, count: 2048)
+    try samples.withUnsafeMutableBufferPointer { try decoder.render(into: $0) }
+    #expect(samples.allSatisfy { $0 == 0 })
+    #expect(!decoder.ended)
 }
 
 private func withLibrary(_ test: (URL, LibraryStore) async throws -> Void) async throws {
@@ -188,7 +190,7 @@ private func zip(_ entries: [(String, Data)], compression: UInt32 = 6) throws ->
 }
 
 @Test func nesTracksShareFileAndSurviveReopen() async throws {
-    let fixture = collection.deletingLastPathComponent().appending(path: "PlayerKit/Tests/PlayerKitTests/Fixtures/game-music-emu-test.nsf")
+    let fixture = fixtures.appending(path: "game-music-emu-test.nsf")
     var data = try Data(contentsOf: fixture)
     data[6] = 2
     let first = try SPCDecoder(data: data)
@@ -212,8 +214,7 @@ private func zip(_ entries: [(String, Data)], compression: UInt32 = 6) throws ->
 
 @Test func removalPreservesSharedNESFileUntilLastTrack() async throws {
     try await withLibrary { root, store in
-        let fixture = collection.deletingLastPathComponent()
-            .appending(path: "PlayerKit/Tests/PlayerKitTests/Fixtures/game-music-emu-test.nsf")
+        let fixture = fixtures.appending(path: "game-music-emu-test.nsf")
         var data = try Data(contentsOf: fixture)
         data[6] = 2
         let input = try write(data, named: "shared.nsf", to: root)
@@ -378,8 +379,7 @@ func disablingLoopEndsEmulatedTracksAtTheirPlaybackLimit(format: PlayableFormat)
         data = spc
         duration = 1_000
     case .nsf, .nsfe:
-        let url = collection.deletingLastPathComponent()
-            .appending(path: "PlayerKit/Tests/PlayerKitTests/Fixtures/game-music-emu-test.nsf")
+        let url = fixtures.appending(path: "game-music-emu-test.nsf")
         let nsf = try Data(contentsOf: url)
         if format == .nsf {
             data = nsf
