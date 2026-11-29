@@ -18,6 +18,7 @@ Este é o guia de implementação do player. Leia a seção do fluxo que vai mud
 | Decodificação, loop ou troca de faixa | [Áudio e decodificação](#áudio-e-decodificação) |
 | Incluir um console ou motor | [Guia para novos formatos](#guia-para-novos-formatos) |
 | Preparar amostras e validar uma entrega | [Testes e arquivos de referência](#testes-e-arquivos-de-referência) |
+| Integrar uma mudança na `main` | [Validação de pull requests](#validação-de-pull-requests) |
 
 ## Produto e estado atual
 
@@ -190,8 +191,8 @@ Use amostras sintéticas ou autorizadas, pequenas e reproduzíveis. Para cada am
 
 | Caso | Amostra e verificação |
 | --- | --- |
-| SPC real com loop | `Super Mario World (EMU)/11a Overworld.spc`. Gere PCM não silencioso, ultrapasse a duração da tag e verifique que a faixa continua sem voltar ao bloco de abertura. |
-| Jingle com silêncio | `Super Mario World (EMU)/01 Nintendo Logo.spc`. Verifique que o motor mantém silêncio quando o fim não é identificado e a aplicação pode pausar ou trocar de faixa. |
+| SPC sintético | Gere `Track A.spc` e `Track B.spc` em memória, com metadados distintos para evitar deduplicação. Confira PCM silencioso, importação da coleção inicial, reabertura e execução única do seed. |
+| SPC real para verificação local | A coleção opcional `Super Mario World (EMU)` fornece `11a Overworld.spc` e `01 Nintendo Logo.spc` para regressões manuais de loop e silêncio com mídia real. |
 | SPC avulso sem tags | Derive uma fixture temporária de SPC válido limpando as tags de título e jogo conforme o teste existente. Confirme fallback e deduplicação. |
 | ZIP válido e ZIP com avisos | Gere ZIP em memória com miniz, com uma ou mais faixas e nomes determinísticos. Acrescente entrada SPC truncada, áudio indisponível e acessório quando o caso pedir. Confira quantidades, avisos, vínculos de álbum e reabertura. |
 | ZIP ou arquivo inválido | Exercite arquivo vazio, truncado, extensão divergente, entrada acima dos limites, pacote aninhado, caminho inválido e CRC inconsistente. Confira a ausência de publicação parcial. |
@@ -208,7 +209,7 @@ Use amostras sintéticas ou autorizadas, pequenas e reproduzíveis. Para cada am
 
 Os testes fixos estão em [PlayerKitTests.swift](PlayerKit/Tests/PlayerKitTests/PlayerKitTests.swift) e [CatalogTests.swift](PlayerKit/Tests/PlayerKitTests/CatalogTests.swift). Eles usam Swift Testing com `@Test`, `#expect` e `#require`. O helper `withLibrary` cria um diretório temporário único para cada caso e remove os arquivos no final. Mantenha dados sintéticos gerados em memória ou nesse diretório. Se precisar de novas amostras permanentes do pacote, agrupe por formato em `Fixtures/<formato>/`, use nomes descritivos como `two-tracks.nsf` e declare o recurso de teste no manifesto. Preserve os nomes originais das amostras já empacotadas.
 
-A suíte completa do pacote e o teste de interface de reprodução dependem da coleção local `Super Mario World (EMU)`. A suíte verifica a coleção completa de 66 SPCs. Em um clone sem os SPCs, use o subconjunto indicado abaixo para testar catálogo, capas, migração e NSF. Mantenha as amostras locais fora do Git.
+A suíte padrão do pacote roda em um clone limpo. Os testes de interface que selecionam o álbum inicial ou faixas pelo nome ainda usam a coleção local `Super Mario World (EMU)`. Os testes de integração com os ZIPs do Wii e o teste do grafo de áudio são opcionais e ativados pelas variáveis descritas abaixo. Mantenha as amostras locais fora do Git.
 
 ### Matriz para a seleção e a troca
 
@@ -224,7 +225,7 @@ Ao acrescentar um caso ao `switch` de formatos, mantenha uma tabela de casos de 
 - Para **NSF/NSFE**, cubra índice válido e fora da faixa, duas faixas diferentes no mesmo arquivo, reimportação e retorno à faixa anterior.
 - Para **VGM/VGZ**, cubra mídia equivalente nos dois formatos, gzip inválido ou acima do limite, identidade do console distinta da extensão e conjunto de chips indisponível.
 - Para **USF/miniUSF**, cubra conjunto completo e incompleto e confirme que a mídia só aparece na Biblioteca após a resolução local.
-- Para **transporte**, teste A → B → A, pausa e retomada, troca rápida durante buffers pendentes e conclusão obsoleta. A última faixa aceita permanece selecionada e só o motor atual publica posição, fim ou erro. Se houver novo formato de PCM, confira a troca nos dois sentidos. Após adicionar um motor, rode também a regressão do SPC real.
+- Para **transporte**, teste A → B → A, pausa e retomada, troca rápida durante buffers pendentes e conclusão obsoleta. A última faixa aceita permanece selecionada e só o motor atual publica posição, fim ou erro. Se houver novo formato de PCM, confira a troca nos dois sentidos. Após adicionar um motor, verifique também a reprodução de um SPC da coleção local.
 
 ### Níveis de verificação
 
@@ -232,6 +233,21 @@ Ao acrescentar um caso ao `switch` de formatos, mantenha uma tabela de casos de 
 - **Interface.** XCTest com `accessibilityIdentifier` para ações, esperas por estado e assertivas explícitas sobre o transporte. Os [testes de reprodução](PlayerUITests/PlaybackTests.swift) verificam miniplayer oculto na abertura, troca de faixa, pausa e retomada nas duas telas, alternância do botão aleatório e abertura do alerta de remoção. Para o caso de fim no simulador, importe pelo `LibraryStore` um álbum com ID `test:/finite-wii` e um BNS sintético de seis segundos sem loop chamado `Teste de fim.bns`. O caso procura essa amostra antes de rodar. [Testes de configurações](PlayerUITests/SettingsTests.swift) conferem a persistência do switch de loop e a subpágina de capas. Os [testes de navegação do Catálogo](PlayerUITests/CatalogNavigationTests.swift) verificam os campos de busca global, do NES e do Wii. Os cenários com o Zophar ao vivo abrem um jogo pela lista e pelas duas buscas, verificam o detalhe em primeiro plano, alternam entre abas com o álbum aberto e retornam à lista de origem. Para testar a subpágina de avisos, use `LibraryStore` para instalar no simulador um ZIP com um BNS válido e `Faixa inválida.ast`, sob o ID `zophar:/music/nintendo-wii/super-mario-galaxy`. Confira que os avisos aparecem na subpágina, inclusive ao trocar de aba. Para verificar reabertura, mantenha um teste de persistência independente do tempo de inicialização da automação.
 - **Fonte ao vivo.** Execute verificações pontuais separadas dos testes determinísticos. Registre provedor, páginas, álbum, progresso, resultado da importação e reabertura. Use uma biblioteca temporária e limpe os arquivos de trabalho.
 - **iPhone.** Teste importação pelo app Arquivos, localização da faixa, reprodução, retorno de foco e rótulos com VoiceOver, Dynamic Type, contraste escuro e Reduzir Transparência. Para mídia em segundo plano, confira título, tempo, comandos e capa na tela bloqueada e na Central de Controle. Troque para um álbum sem capa e confirme que a imagem anterior sai. Verifique também interrupção do sistema e desconexão de fones. Registre versão do iOS e modelo.
+
+## Validação de pull requests
+
+Abra o PR de `feature/…` para `main` e mantenha a branch atualizada com a base. O workflow **PR checks** executa os quatro checks abaixo. O check de branch precisa executar também quando a origem tem um nome inválido para registrar a falha. Preserve os nomes dos jobs ao editar o YAML porque o ruleset referencia esses nomes. [Workflow PR checks](.github/workflows/pr-checks.yml) · [Regras da main](.github/CONFIGURACAO.md)
+
+| Check obrigatório | O que valida |
+| --- | --- |
+| **Feature branch** | Nome da branch de origem com prefixo `feature/` e sufixo não vazio. |
+| **SwiftLint** | Lint no `macos-26` com SwiftLint instalado via Homebrew. Erros reprovam o check. `.swiftlint.yml` define os níveis de `type_body_length` e `large_tuple`. |
+| **Dependency review** | Alterações de dependências reconhecidas pelo GitHub. Reprova a partir de vulnerabilidade de severidade `low`. Bibliotecas C/C++ incluídas no código seguem revisão de origem, versão e avisos de segurança separadamente. |
+| **Unit tests** | Executa `swift test --package-path PlayerKit --enable-code-coverage` no `macos-26`; a suíte padrão usa as fixtures do repositório. |
+
+**Checks summary** registra resultados e arquivos alterados em Actions, inclusive quando outro check falha. **PR checks comment** roda após a conclusão, encontra um PR aberto pelo SHA e pelo repositório de origem e cria ou atualiza um único comentário. O workflow de comentário usa permissão de escrita no PR sem executar seu código. [Workflow de comentário](.github/workflows/pr-comment.yml)
+
+O ruleset ativo **Check Code Quality** exige PR e os quatro checks, bloqueia exclusões e force push e configura o GitHub Code Quality para erros e cobertura mínima de linhas de 90%. O workflow versionado gera cobertura no runner. A avaliação desse percentual pelo GitHub depende do envio do relatório ao Code Quality, etapa ainda ausente do workflow. [Regras da main](.github/CONFIGURACAO.md) · [Limites de cobertura no GitHub](https://docs.github.com/en/code-security/how-tos/maintain-quality-code/restrict-code-coverage)
 
 ## Comandos e critério de aceite
 
@@ -241,12 +257,8 @@ Execute na raiz. Se o terminal apontar para as Command Line Tools, selecione o X
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 xcodebuild -version
 
-# Subconjunto para um clone sem a coleção SPC local
-swift test --package-path PlayerKit --scratch-path /tmp/msw-swift-build \
-  --filter 'artwork|catalog|existingLibraryMigrates|nesTracksShare|removalPreservesSharedNES'
-
-# Suíte completa com a coleção SPC local
-swift test --package-path PlayerKit --scratch-path /tmp/msw-swift-build
+# Suíte padrão do GitHub Actions em um clone limpo
+swift test --package-path PlayerKit --enable-code-coverage
 swift test --package-path PlayerKit --scratch-path /tmp/msw-asan --sanitize address
 
 xcodebuild -project 'Magic Square Waves.xcodeproj' -scheme 'Magic Square Waves' \
@@ -290,7 +302,9 @@ MSW_GALAXY_TEST_ARCHIVE='/caminho/para/galaxy.zip' \
 
 | Verificação | Resultado |
 | --- | --- |
-| Suíte do pacote | 45 testes passaram com a coleção SPC local, as amostras sintéticas, os dois ZIPs de referência Wii e o teste de AVAudioEngine. Sete testes filtrados de AST e ZIP passaram com Address Sanitizer. |
+| Suíte padrão do pacote | Em uma cópia da `main` com apenas arquivos versionados, 42 testes passaram com cobertura e os três cenários opcionais foram pulados. |
+| Regressão ampliada anterior | 45 testes passaram com os dois ZIPs de referência Wii e AVAudioEngine. Sete testes de AST e ZIP passaram com Address Sanitizer. |
+| GitHub Actions | No [PR #1](https://github.com/Cristiano-Perogil/magic-square-wave-app/pull/1), os quatro checks obrigatórios e o resumo passaram. O comentário automático está na aba Conversation. [Execução do PR](https://github.com/Cristiano-Perogil/magic-square-wave-app/actions/runs/46290834185) |
 | Compilação do app | A versão com AST compilou para iPhone sem assinatura e compilou o app e o XCTest para simulador, no Xcode 27.2. |
 | Transporte no simulador | Os dois casos de reprodução passaram no iPhone 18 Pro simulado com iOS 27.2. Cobrem o botão aleatório, troca de faixa, pausa e retomada no player e no miniplayer, além da abertura do alerta de remoção. |
 | Catálogo ao vivo | A regressão anterior verificou paginação SNES e 92 faixas de Chrono Trigger. Para Wii, `CatalogTransfer` reportou progresso no ZIP de 159 MiB de New Super Mario Bros. Wii. A importação e a reabertura confirmaram 88 BRSTM e 2 BNS, sem avisos. |
