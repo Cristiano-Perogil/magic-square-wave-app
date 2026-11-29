@@ -17,3 +17,6 @@ O comentário é criado por um workflow separado, após a conclusão dos checks,
 ## Limites dos checks
 
 Todos os testes de `PlayerKit` precisam passar. A coleta de cobertura fica habilitada, mas não há exigência de 100% de cobertura; testes de interface não estão incluídos. SwiftLint usa suas regras padrão e falha em erros, não em avisos. Dependency review verifica vulnerabilidades conhecidas em mudanças de dependências detectadas pelo GitHub; não audita todo o código nem bibliotecas C/C++ incorporadas ao repositório. Configure também alertas de segurança e revisão periódica dessas bibliotecas. A instalação do SwiftLint via Homebrew depende da versão disponível no runner.
+
+
+Para validar a proteção, abra um PR de uma branch `feature/` com uma alteração de teste e confira os quatro checks e o comentário automático antes do merge.
