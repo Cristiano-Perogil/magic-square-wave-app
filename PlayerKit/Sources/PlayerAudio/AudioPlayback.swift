@@ -5,6 +5,7 @@ import MediaDecoder
 public actor AudioPlayback {
     public enum Event: Sendable {
         case ended(TimeInterval)
+        case durationLimitReached(TimeInterval)
         case failed(String)
     }
 
@@ -144,8 +145,9 @@ public actor AudioPlayback {
         guard generation == self.generation, let event else { return }
         if ended {
             let time = Double(scheduledFrames) / Double(decoder?.outputSampleRate ?? 1)
+            let completion: Event = scheduledFrames == frameLimit ? .durationLimitReached(time) : .ended(time)
             stop()
-            event(.ended(time))
+            event(completion)
             return
         }
         do {

@@ -47,28 +47,6 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
 
     var archiveProfile: ArchiveProfile { self == .wii ? .wii : .standard }
     var transferTimeout: TimeInterval { self == .wii ? 15 * 60 : 120 }
-
-    var sourcePath: String {
-        switch self {
-        case .snes: "nintendo-snes-spc"
-        case .nes: "nintendo-nes-nsf"
-        case .megaDrive: "sega-mega-drive-genesis"
-        case .masterSystem: "sega-master-system-vgm"
-        case .nintendo64: "nintendo-64-usf"
-        case .wii: "nintendo-wii"
-        }
-    }
-
-    var searchID: String {
-        switch self {
-        case .snes: "2"
-        case .nes: "1"
-        case .megaDrive: "8"
-        case .masterSystem: "7"
-        case .nintendo64: "10"
-        case .wii: "14"
-        }
-    }
 }
 
 public struct CatalogGame: Hashable, Identifiable, Sendable {
@@ -79,12 +57,45 @@ public struct CatalogGame: Hashable, Identifiable, Sendable {
     public let year: String?
     public let developer: String?
     public let sourceURL: URL
+
+    /// Stable library key. Supply an existing key only for a verified equivalent edition.
+    public let libraryKey: String
+
+    public init(
+        id: String,
+        title: String,
+        alternativeTitle: String? = nil,
+        console: CatalogConsole,
+        year: String? = nil,
+        developer: String? = nil,
+        sourceURL: URL,
+        libraryKey: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.alternativeTitle = alternativeTitle
+        self.console = console
+        self.year = year
+        self.developer = developer
+        self.sourceURL = sourceURL
+        self.libraryKey = libraryKey ?? id
+    }
 }
 
 public struct CatalogPage: Sendable {
     public let games: [CatalogGame]
     public let number: Int
     public let hasNext: Bool
+
+    public init(
+        games: [CatalogGame],
+        number: Int,
+        hasNext: Bool
+    ) {
+        self.games = games
+        self.number = number
+        self.hasNext = hasNext
+    }
 }
 
 public struct CatalogTrack: Identifiable, Sendable {
@@ -92,6 +103,18 @@ public struct CatalogTrack: Identifiable, Sendable {
     public let number: String?
     public let title: String
     public let duration: String?
+
+    public init(
+        id: Int,
+        number: String? = nil,
+        title: String,
+        duration: String? = nil
+    ) {
+        self.id = id
+        self.number = number
+        self.title = title
+        self.duration = duration
+    }
 }
 
 public struct CatalogAlbum: Sendable {
@@ -104,6 +127,24 @@ public struct CatalogAlbum: Sendable {
     let archive: URL?
 
     public var canDownload: Bool { game.console.canImport && archive != nil }
+
+    public init(
+        game: CatalogGame,
+        releaseDate: String? = nil,
+        publisher: String? = nil,
+        rippedBy: String? = nil,
+        taggedBy: String? = nil,
+        tracks: [CatalogTrack],
+        archive: URL? = nil
+    ) {
+        self.game = game
+        self.releaseDate = releaseDate
+        self.publisher = publisher
+        self.rippedBy = rippedBy
+        self.taggedBy = taggedBy
+        self.tracks = tracks
+        self.archive = archive
+    }
 }
 
 public enum CatalogDownloadState: Equatable, Sendable {
@@ -140,7 +181,7 @@ enum CatalogError: LocalizedError {
         case .unavailable: "O pacote original deste álbum está indisponível."
         case .invalidArchive: "O servidor não retornou um arquivo ZIP."
         case .sizeLimit: "O arquivo excede o limite de importação da Biblioteca."
-        case let .http(status): "O Zophar’s Domain respondeu com erro HTTP \(status)."
+        case let .http(status): "A fonte respondeu com erro HTTP \(status)."
         }
     }
 }

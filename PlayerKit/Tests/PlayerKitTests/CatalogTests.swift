@@ -15,8 +15,8 @@ import Testing
           {"id":3,"name":"The Little Mermaid","release_date":741571200}
         ]
         """)
-    #expect(lookup.automaticCandidate(in: games)?.id == 2)
-    #expect(lookup.rankedSuggestions(in: games).first?.id == 2)
+    #expect(lookup.automaticCandidate(in: games)?.id == "2")
+    #expect(lookup.rankedSuggestions(in: games).first?.id == "2")
 }
 
 @Test func artworkNormalizesSuperscriptAndKeepsAmbiguousSuggestionsManual() throws {
@@ -30,7 +30,7 @@ import Testing
         ]
         """)
     #expect(lookup.queries == ["Super Mario Bros. 3"])
-    #expect(lookup.automaticCandidate(in: Array(games.prefix(2)))?.id == 1)
+    #expect(lookup.automaticCandidate(in: Array(games.prefix(2)))?.id == "1")
     #expect(lookup.automaticCandidate(in: games) == nil)
 }
 
@@ -43,17 +43,17 @@ import Testing
         ]
         """)
     let lookup = ArtworkMatch(title: "Falcon Drift, The", alternativeTitle: nil, platform: "NES", releaseDate: nil)
-    #expect(lookup.automaticCandidate(in: candidates)?.id == 1)
+    #expect(lookup.automaticCandidate(in: candidates)?.id == "1")
     #expect(lookup.automaticCandidate(in: [candidates[2]]) == nil)
 
     let branded = ArtworkMatch(title: "Orion’s The Falcon Drift", alternativeTitle: nil, platform: "NES", releaseDate: nil)
     #expect(branded.automaticCandidate(in: [candidates[0]]) == nil)
 }
 
-private func decodeArtworkGames(_ json: String) throws -> [SteamGridDB.Game] {
+private func decodeArtworkGames(_ json: String) throws -> [ArtworkGame] {
     let decoder = JSONDecoder()
     decoder.keyDecodingStrategy = .convertFromSnakeCase
-    return try decoder.decode([SteamGridDB.Game].self, from: Data(json.utf8))
+    return try decoder.decode([SteamGridDB.Game].self, from: Data(json.utf8)).map(\.artworkGame)
 }
 
 @Test func catalogEnablesOnlyConfiguredConsoles() throws {
@@ -168,7 +168,7 @@ private let albumHTML = """
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = LibraryStore(root: directory)
-    let client = CatalogClient(library: store)
+    let client = CatalogClient(library: store, provider: ZopharSource())
     let first = makeCatalogGame(.snes, slug: "first")
     let second = makeCatalogGame(.snes, slug: "second")
     let schema = Schema(versionedSchema: AlbumLibrarySchema.self)
@@ -323,7 +323,7 @@ private let albumHTML = """
 }
 
 @Test @MainActor func catalogLetsAnOlderWiiImportRecoverItsPreviouslyUnsupportedAST() {
-    let client = CatalogClient(library: LibraryStore())
+    let client = CatalogClient(library: LibraryStore(), provider: ZopharSource())
     let game = makeCatalogGame(.wii)
     let album = makeCatalogAlbum(game)
     let oldIssues = ["Song.AST — formato ainda indisponível."]

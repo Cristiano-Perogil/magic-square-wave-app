@@ -2,6 +2,7 @@ import CMiniz
 import CryptoKit
 import Foundation
 import MediaDecoder
+@testable import PlayerCatalog
 import PlayerStorage
 import PlayerDomain
 import SPCDecoder
@@ -158,7 +159,9 @@ private func fixture(_ name: String) throws -> Data {
     #expect(!decoder.ended)
 }
 
-private func withLibrary(_ test: (URL, LibraryStore) async throws -> Void) async throws {
+private func withLibrary(
+    isolation: isolated (any Actor)? = #isolation, _ test: (URL, LibraryStore) async throws -> Void
+) async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -464,5 +467,117 @@ func disablingLoopEndsEmulatedTracksAtTheirPlaybackLimit(format: PlayableFormat)
         #expect(report.issues.first?.hasPrefix("Broken.ast") == true)
         let reopened = LibraryStore(root: root.appending(path: "Library"))
         #expect(try await reopened.tracks().map(\.format) == [.ast, .ast])
+    }
+}
+
+@Test @MainActor func switchingCatalogProvidersKeepsAnInstalledEditionAndItsLocalReferences() async throws {
+    try await withLibrary { root, store in
+        let archive = try zip([("01 Banner.bns", wiiBNSSample())])
+        let original = FixtureCatalogProvider(name: "Original", id: "original:7")
+        let transfer = FixtureCatalogTransfer(archive: archive)
+        let client = CatalogClient(library: store, provider: original, transfer: transfer)
+
+        let browse = CatalogBrowseModel(service: client, console: nil, searchDelay: .zero)
+        browse.search = "Fixture"
+        await browse.load(browse.request)
+        guard case let .results(page) = browse.state else {
+            Issue.record("Expected search results through the injected catalog")
+            return
+        }
+        #expect(client.consoles == [.wii])
+        #expect(page.hasNext)
+        browse.nextPage()
+        await browse.load(browse.request)
+        guard case let .results(nextPage) = browse.state else {
+            Issue.record("Expected a second catalog page")
+            return
+        }
+        #expect(nextPage.number == 2)
+        let game = try #require(nextPage.games.first)
+        let detail = CatalogAlbumModel(catalog: client, game: game)
+        await detail.load(detail.request)
+        #expect(detail.album?.tracks.first?.title == "Banner")
+        detail.startDownload()
+        #expect(detail.downloadState.isActive)
+        let timeout = ContinuousClock.now + .seconds(5)
+        while detail.downloadState.isActive, ContinuousClock.now < timeout {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(detail.downloadState == .available(issues: []))
+
+        let snapshot = try await store.snapshot()
+        let local = try #require(snapshot.artworkAlbums.first)
+        let track = try #require(local.trackIDs.first)
+        let cover = Data([1, 2, 3])
+        _ = try await store.saveArtwork(cover, for: local.id)
+        try await store.saveTrackRelationship(albumID: local.id, key: "intro", trackID: track)
+        let playlists = root.appending(path: "Playlists")
+        let playlist = SavedPlaylist(title: "Fixture", entries: [.init(albumID: local.id, trackID: track)])
+        try await PlaylistStore(directory: playlists).save(playlist)
+
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        let replacement = FixtureCatalogProvider(name: "Replacement", id: "replacement:42", libraryKey: game.libraryKey)
+        let nextClient = CatalogClient(library: reopened, provider: replacement, transfer: transfer)
+        let replacementPage = try await nextClient.page(console: .wii, query: "", number: 1)
+        let replacementGame = try #require(replacementPage.games.first)
+        #expect(replacementGame.id != game.id)
+        #expect(nextClient.sourceName == "Replacement")
+        await nextClient.refreshLibraryStatus()
+        #expect(nextClient.state(for: replacementGame) == .available(issues: []))
+        let replacementAlbum = try await nextClient.album(for: replacementGame)
+        #expect(!nextClient.canStart(replacementAlbum))
+        let sameAlbum = try #require(try await reopened.snapshot().artworkAlbums.first)
+        #expect(sameAlbum.id == local.id)
+        let imageURL = try #require(sameAlbum.imageURL)
+        #expect(try Data(contentsOf: imageURL) == cover)
+        #expect(try await reopened.trackRelationships(for: local.id) == ["intro": track])
+        #expect(try await PlaylistStore(directory: playlists).playlists() == [playlist])
+
+        try await reopened.remove(albumID: local.id)
+        await nextClient.refreshLibraryStatus()
+        #expect(nextClient.state(for: replacementGame) == .ready)
+        #expect(try await reopened.tracks().isEmpty)
+        #expect(try await reopened.trackRelationships(for: local.id).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: imageURL.path))
+    }
+}
+
+private struct FixtureCatalogProvider: CatalogProvider {
+    let name: String
+    let id: String
+    var libraryKey: String?
+    let homeURL = URL(string: "https://example.org/catalog/")!
+    let supportedConsoles: Set<CatalogConsole> = [.wii]
+    let archiveDestination = CatalogDestination(host: "example.org", pathPrefix: "/media/", fileExtension: "zip")
+
+    func page(console: CatalogConsole?, query: String, number: Int, enabled: [CatalogConsole]) async throws -> CatalogPage {
+        #expect(enabled == [.wii])
+        let game = CatalogGame(id: id, title: "Fixture", console: .wii, sourceURL: homeURL, libraryKey: libraryKey)
+        return CatalogPage(games: [game], number: number, hasNext: number == 1)
+    }
+
+    func album(for game: CatalogGame) async throws -> CatalogAlbum {
+        CatalogAlbum(
+            game: game, tracks: [.init(id: 0, title: "Banner")],
+            archive: URL(string: "https://example.org/media/banner.zip")!
+        )
+    }
+}
+
+private struct FixtureCatalogTransfer: CatalogArchiveTransfer {
+    let archive: Data
+
+    func download(
+        _ url: URL, destination: CatalogDestination, limit: Int, resumeData: Data?, resourceTimeout: TimeInterval,
+        onProgress: @escaping @Sendable (Int64, Int64?) -> Void
+    ) async throws -> URL {
+        #expect(destination.contains(url))
+        #expect(!destination.contains(URL(string: "https://elsewhere.example/media/banner.zip")!))
+        #expect(limit > archive.count)
+        let bytes = Int64(archive.count)
+        onProgress(bytes, bytes)
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".zip")
+        try archive.write(to: file)
+        return file
     }
 }

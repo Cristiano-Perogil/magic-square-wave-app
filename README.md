@@ -9,7 +9,7 @@ Magic Square Waves é um player para iPhone dedicado a trilhas de videogames em 
 - Biblioteca offline organizada por jogo, com as faixas agrupadas por coleção.
 - Playlists editáveis com capas da galeria e seleção por álbum, jogo ou faixa. A criação com IA está em **beta** e usa os jogos instalados, fontes textuais de gameplay e o modelo local da Apple em aparelhos compatíveis.
 - Importação de SPC e AST avulsos e de ZIP com SPC, NSF, NSFE, BRSTM, BNS ou AST pelo app Arquivos. Um ZIP íntegro com faixas inválidas importa as válidas e informa os erros.
-- Loop configurável para todos os consoles, ativado por padrão. O player permanece disponível ao fim da faixa.
+- Loop ativado por padrão em álbuns e playlists. Ao fim natural da faixa, o player permanece disponível. Para tocar a próxima automaticamente, ative **Configurações → Reprodução → Avançar ao fim da faixa**. Nas playlists com IA, atingir a duração programada de um momento leva ao seguinte.
 - Miniplayer com pausa, retomada e próxima faixa. A tela Agora Reproduzindo inclui faixa anterior e modo aleatório, com controles de mídia também na tela bloqueada e na Central de Controle.
 - Catálogo do Zophar com grade de consoles, busca global e busca por console com paginação. SNES, NES e Wii vêm habilitados. O detalhe do álbum permanece aberto ao trocar de aba, sem uma nova consulta ao Zophar.
 - Capas quadradas opcionais do SteamGridDB na biblioteca, no player e nos controles do iOS. A capa salva fica disponível offline.
@@ -64,12 +64,14 @@ O suporte a AST PCM16 foi validado com as 96 faixas AST de *Super Mario Galaxy*.
 
 ## Estrutura
 
-- `MagicSquareWaves/`: telas SwiftUI e modelo de apresentação do app.
+- [App](MagicSquareWaves/App) compõe o aplicativo. [Pages](MagicSquareWaves/Pages) contém as telas SwiftUI e os controladores de navegação.
+- [Domains](MagicSquareWaves/Domains) organiza views, modelos de apresentação, dados e serviços específicos por seção.
+- [Shared](MagicSquareWaves/Shared) reúne os componentes reutilizáveis, os tokens de tipografia e cor e as integrações do sistema.
 - `PlayerKit/Sources/PlayerDomain/`: modelos de domínio.
 - `PlayerKit/Sources/PlayerStorage/`: importação, validação e persistência local.
 - Seleção do motor e decodificação Wii com os pontos de loop originais em `PlayerKit/Sources/MediaDecoder/`.
 - `PlayerKit/Sources/PlayerAudio/`: reprodução de áudio.
-- `PlayerKit/Sources/PlayerCatalog/`: catálogo Zophar e cliente da API de capas do SteamGridDB.
+- `PlayerKit/Sources/PlayerCatalog/`: contratos de catálogo e capas, adaptadores para Zophar e SteamGridDB e transferência de pacotes. O [SDD](SDD_Player_VGM.md#catálogo) descreve como conectar outra fonte preservando os IDs locais.
 - `PlayerKit/Tests/` e `PlayerUITests/`: testes do pacote e da interface.
 - [SDD_Player_VGM.md](SDD_Player_VGM.md) reúne arquitetura, padrões de interface, guia para novos formatos, amostras locais e comandos de verificação.
 

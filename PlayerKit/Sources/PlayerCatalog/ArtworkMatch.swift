@@ -47,15 +47,15 @@ public struct ArtworkMatch: Sendable {
         }
     }
 
-    public func automaticCandidate(in games: [SteamGridDB.Game]) -> SteamGridDB.Game? {
+    public func automaticCandidate(in games: [ArtworkGame]) -> ArtworkGame? {
         let candidates = games.compactMap { game in evidence(for: game).map { (game, $0) } }
         guard let best = candidates.map(\.1).max() else { return nil }
         let matches = candidates.filter { $0.1 == best }
         return matches.count == 1 ? matches.first?.0 : nil
     }
 
-    public func rankedSuggestions(in games: [SteamGridDB.Game]) -> [SteamGridDB.Game] {
-        let scored: [(index: Int, game: SteamGridDB.Game, score: Int)] = games.enumerated().map { index, game in
+    public func rankedSuggestions(in games: [ArtworkGame]) -> [ArtworkGame] {
+        let scored: [(index: Int, game: ArtworkGame, score: Int)] = games.enumerated().map { index, game in
             (index, game, evidence(for: game) ?? -1)
         }
         let sorted = scored.sorted { lhs, rhs in
@@ -65,7 +65,7 @@ public struct ArtworkMatch: Sendable {
         return sorted.map(\.game)
     }
 
-    private func evidence(for game: SteamGridDB.Game) -> Int? {
+    private func evidence(for game: ArtworkGame) -> Int? {
         let candidate = Self.parse(game.name)
         let key = Self.titleKey(candidate.title)
         let exactTitle = titles.contains(key)

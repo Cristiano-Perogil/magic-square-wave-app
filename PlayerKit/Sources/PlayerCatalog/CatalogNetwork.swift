@@ -2,19 +2,22 @@ import Foundation
 import PlayerStorage
 import Synchronization
 
-enum CatalogDestination: Sendable {
-    case pages, archives
+public struct CatalogDestination: Sendable {
+    private let host: String
+    private let pathPrefix: String
+    private let fileExtension: String?
 
-    func contains(_ url: URL) -> Bool {
-        guard url.scheme == "https", url.port == nil || url.port == 443,
-              url.user == nil, url.password == nil else { return false }
-        switch self {
-        case .pages:
-            return url.host == "www.zophar.net" && url.path.hasPrefix("/music/")
-        case .archives:
-            return url.host == "fi.zophar.net" && url.path.hasPrefix("/soundfiles/")
-                && url.pathExtension.lowercased() == "zip"
-        }
+    public init(host: String, pathPrefix: String, fileExtension: String? = nil) {
+        self.host = host
+        self.pathPrefix = pathPrefix
+        self.fileExtension = fileExtension
+    }
+
+    public func contains(_ url: URL) -> Bool {
+        url.scheme == "https" && (url.port == nil || url.port == 443)
+            && url.user == nil && url.password == nil
+            && url.host == host && url.path.hasPrefix(pathPrefix)
+            && (fileExtension == nil || url.pathExtension.lowercased() == fileExtension)
     }
 }
 
@@ -40,7 +43,7 @@ enum CatalogNetwork {
 }
 
 class CatalogRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let destination: CatalogDestination
+    let destination: CatalogDestination
 
     init(destination: CatalogDestination) {
         self.destination = destination
@@ -60,21 +63,21 @@ struct DownloadInterruption: Error {
     let resumeData: Data?
 }
 
-struct CatalogTransfer: Sendable {
+struct CatalogTransfer: CatalogArchiveTransfer {
     func download(
-        _ url: URL, limit: Int, resumeData: Data?, resourceTimeout: TimeInterval = 120,
+        _ url: URL, destination: CatalogDestination, limit: Int, resumeData: Data?, resourceTimeout: TimeInterval = 120,
         onProgress: @escaping @Sendable (Int64, Int64?) -> Void
     ) async throws -> URL {
-        guard CatalogDestination.archives.contains(url) else { throw CatalogError.invalidAddress }
+        guard destination.contains(url) else { throw CatalogError.invalidAddress }
         let available = try ArchiveDiskSpace.available(at: FileManager.default.temporaryDirectory)
         try ArchiveDiskSpace.require(1, available: available)
-        if resumeData == nil, let size = await declaredSize(at: url) {
+        if resumeData == nil, let size = await declaredSize(at: url, destination: destination) {
             try Self.checkSize(received: 0, expected: size, resumedAt: 0, limit: limit, available: available)
         }
 
         return try await withCheckedThrowingContinuation { continuation in
             let observer = CatalogDownloadObserver(
-                limit: limit, available: available, onProgress: onProgress, completion: continuation
+                destination: destination, limit: limit, available: available, onProgress: onProgress, completion: continuation
             )
             let session = URLSession(
                 configuration: CatalogNetwork.ephemeral(resourceTimeout: resourceTimeout), delegate: observer, delegateQueue: nil
@@ -85,17 +88,17 @@ struct CatalogTransfer: Sendable {
         }
     }
 
-    private func declaredSize(at url: URL) async -> Int64? {
+    private func declaredSize(at url: URL, destination: CatalogDestination) async -> Int64? {
         let session = URLSession(
             configuration: CatalogNetwork.ephemeral(resourceTimeout: 10),
-            delegate: CatalogRedirects(destination: .archives), delegateQueue: nil
+            delegate: CatalogRedirects(destination: destination), delegateQueue: nil
         )
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "HEAD"
         guard let (_, response) = try? await session.data(for: request),
               let response = response as? HTTPURLResponse,
-              (try? CatalogNetwork.validate(response, destination: .archives)) != nil,
+              (try? CatalogNetwork.validate(response, destination: destination)) != nil,
               let size = response.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init),
               size > 0 else { return nil }
         return size
@@ -122,14 +125,14 @@ private final class CatalogDownloadObserver: CatalogRedirects, URLSessionDownloa
     private let completion: CheckedContinuation<URL, any Error>
 
     init(
-        limit: Int, available: Int64, onProgress: @escaping @Sendable (Int64, Int64?) -> Void,
+        destination: CatalogDestination, limit: Int, available: Int64, onProgress: @escaping @Sendable (Int64, Int64?) -> Void,
         completion: CheckedContinuation<URL, any Error>
     ) {
         self.limit = limit
         self.available = available
         self.onProgress = onProgress
         self.completion = completion
-        super.init(destination: .archives)
+        super.init(destination: destination)
     }
 
     func urlSession(
@@ -181,7 +184,7 @@ private final class CatalogDownloadObserver: CatalogRedirects, URLSessionDownloa
     }
 
     private func validateArchive(_ response: URLResponse) throws {
-        try CatalogNetwork.validate(response, destination: .archives)
+        try CatalogNetwork.validate(response, destination: destination)
         guard ["application/zip", "application/x-zip-compressed", "application/octet-stream"]
             .contains(response.mimeType ?? "") else { throw CatalogError.invalidArchive }
     }

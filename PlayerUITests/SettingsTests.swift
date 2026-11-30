@@ -14,6 +14,10 @@ final class SettingsTests: XCTestCase {
             XCTFail("Expected a native switch value")
             return
         }
+        let advance = app.switches["playback-advance-setting"]
+        let initialAdvance = advance.value as? String
+        let changedAdvance = initialAdvance == "1" ? "0" : "1"
+        tapSwitch(advance, expecting: changedAdvance)
         let changedValue = initialValue == "1" ? "0" : "1"
         tapSwitch(toggle, expecting: changedValue)
 
@@ -22,6 +26,8 @@ final class SettingsTests: XCTestCase {
         openSettings(in: app)
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         XCTAssertEqual(toggle.value as? String, changedValue)
+        XCTAssertEqual(advance.value as? String, changedAdvance)
+        tapSwitch(advance, expecting: initialAdvance ?? "0")
         tapSwitch(toggle, expecting: initialValue)
 
         let provider = app.buttons["artwork-settings-link"]

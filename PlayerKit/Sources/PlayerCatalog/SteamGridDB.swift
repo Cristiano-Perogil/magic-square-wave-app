@@ -2,7 +2,10 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-public actor SteamGridDB {
+public actor SteamGridDB: ArtworkProvider {
+    public nonisolated let name = "SteamGridDB"
+    public nonisolated let integrationURL = URL(string: "https://www.steamgriddb.com/profile/preferences/api")!
+
     public struct Game: Decodable, Identifiable, Sendable {
         public let id: Int
         public let name: String
@@ -14,6 +17,8 @@ public actor SteamGridDB {
             calendar.timeZone = .gmt
             return calendar.component(.year, from: Date(timeIntervalSince1970: releaseDate))
         }
+
+        var artworkGame: ArtworkGame { ArtworkGame(id: String(id), name: name, year: year) }
     }
 
     public enum ArtworkError: LocalizedError {
@@ -33,14 +38,9 @@ public actor SteamGridDB {
         let data: [Item]
     }
 
-    public struct Grid: Decodable, Sendable {
+    private struct Grid: Decodable, Sendable {
         fileprivate let url: URL
         fileprivate let thumb: URL?
-    }
-
-    public struct Preview: Sendable {
-        public let grid: Grid
-        public let jpeg: Data
     }
 
     private let baseURL = URL(string: "https://www.steamgriddb.com/api/v2")!
@@ -48,9 +48,9 @@ public actor SteamGridDB {
 
     public init() {}
 
-    public func search(_ title: String, key: String) async throws -> [Game] {
+    public func findGames(_ title: String, key: String) async throws -> [ArtworkGame] {
         let url = baseURL.appending(path: "search/autocomplete").appending(component: title)
-        return try await results(Game.self, from: url, key: key)
+        return try await results(Game.self, from: url, key: key).map(\.artworkGame)
     }
 
     private func grid(for gameID: Int, key: String) async throws -> Grid? {
@@ -66,25 +66,27 @@ public actor SteamGridDB {
         return try await results(Grid.self, from: url, key: key).first
     }
 
-    public func preview(for gameID: Int, key: String) async throws -> Preview? {
-        guard let grid = try await grid(for: gameID, key: key) else { return nil }
+    public func preview(for game: ArtworkGame, key: String) async throws -> ArtworkPreview? {
+        guard let gameID = Int(game.id), let grid = try await grid(for: gameID, key: key) else { return nil }
         if let thumb = grid.thumb,
            let data = try? await imageData(from: thumb, limit: 512 * 1024),
            let jpeg = try? Self.thumbnail(from: data, maxSize: 112, fullSize: false) {
-            return Preview(grid: grid, jpeg: jpeg)
+            return ArtworkPreview(reference: grid.url, jpeg: jpeg)
         }
         try Task.checkCancellation()
         guard let data = try await imageData(from: grid.url, limit: 8 * 1024 * 1024) else { return nil }
-        return Preview(grid: grid, jpeg: try Self.thumbnail(from: data, maxSize: 112))
+        return ArtworkPreview(reference: grid.url, jpeg: try Self.thumbnail(from: data, maxSize: 112))
     }
 
-    public func artwork(for gameID: Int, key: String) async throws -> Data? {
-        guard let grid = try await grid(for: gameID, key: key) else { return nil }
-        return try await artwork(from: grid)
-    }
-
-    public func artwork(from grid: Grid) async throws -> Data? {
-        guard let data = try await imageData(from: grid.url, limit: 8 * 1024 * 1024) else { return nil }
+    public func artwork(for game: ArtworkGame, reference: URL?, key: String) async throws -> Data? {
+        let url: URL
+        if let reference {
+            url = reference
+        } else {
+            guard let gameID = Int(game.id), let grid = try await grid(for: gameID, key: key) else { return nil }
+            url = grid.url
+        }
+        guard let data = try await imageData(from: url, limit: 8 * 1024 * 1024) else { return nil }
         return try Self.thumbnail(from: data, maxSize: 512)
     }
 

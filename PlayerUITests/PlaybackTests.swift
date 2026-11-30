@@ -107,6 +107,27 @@ final class PlaybackTests: XCTestCase {
     }
 
     @MainActor
+    func testNaturalEndAdvancesOnlyWhenEnabledInAlbum() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for advance in [false, true] {
+            app.launchArguments = ["-playback.loopEnabled", "NO", "-playback.advanceAfterTrack", advance ? "YES" : "NO"]
+            app.launch()
+            let album = seedAlbum(in: app)
+            try XCTSkipUnless(album.waitForExistence(timeout: 8), "Requires the local Super Mario World collection.")
+            album.tap()
+            let first = app.buttons["track-01 Nintendo Logo.spc"]
+            first.tap()
+            let expected = advance ? app.buttons["track-02 Title.spc"] : first
+            let state = advance ? "Reproduzindo" : "Concluída"
+            let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", state), object: expected)
+            XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 12), .completed)
+            XCTAssertTrue(app.buttons["open-now-playing"].exists)
+            app.terminate()
+        }
+    }
+
+    @MainActor
     private func seedAlbum(in app: XCUIApplication) -> XCUIElement {
         album(in: app, catalogID: "zophar:/music/nintendo-snes-spc/super-mario-world")
     }

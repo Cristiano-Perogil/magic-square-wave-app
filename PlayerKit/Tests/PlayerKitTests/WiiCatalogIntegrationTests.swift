@@ -24,7 +24,7 @@ func realWiiCatalogAlbumImportsAllOriginalTracksAndLoops() async throws {
     if liveDownload {
         let archive = try #require(album.archive)
         file = try await CatalogTransfer().download(
-            archive, limit: LibraryStore.archiveByteLimit(profile: .wii), resumeData: nil,
+            archive, destination: ZopharSource.archives, limit: LibraryStore.archiveByteLimit(profile: .wii), resumeData: nil,
             resourceTimeout: game.console.transferTimeout
         ) { bytes, _ in progress.withLock { $0 = max($0, bytes) } }
     } else {

@@ -1,16 +1,25 @@
 import Foundation
 import libxml2
 
-struct ZopharSource: Sendable {
+public struct ZopharSource: CatalogProvider {
     static let site = URL(string: "https://www.zophar.net")!
+    public let name = "Zophar’s Domain"
+    public var homeURL: URL { Self.site.appending(path: "music") }
+    public let supportedConsoles = Set(CatalogConsole.allCases)
+    public var archiveDestination: CatalogDestination { Self.archives }
+    static let pages = CatalogDestination(host: "www.zophar.net", pathPrefix: "/music/")
+    static let archives = CatalogDestination(host: "fi.zophar.net", pathPrefix: "/soundfiles/", fileExtension: "zip")
+
+    public init() {}
+
     private static let maxHTMLBytes = 2 * 1_024 * 1_024
     private let session = URLSession(
         configuration: CatalogNetwork.ephemeral(),
-        delegate: CatalogRedirects(destination: .pages),
+        delegate: CatalogRedirects(destination: Self.pages),
         delegateQueue: nil
     )
 
-    func page(console: CatalogConsole?, query: String, number: Int, enabled: [CatalogConsole] = CatalogConsole.allCases) async throws -> CatalogPage {
+    public func page(console: CatalogConsole?, query: String, number: Int, enabled: [CatalogConsole] = CatalogConsole.allCases) async throws -> CatalogPage {
         let path = query.isEmpty ? "/music/" + (console?.sourcePath ?? "") : "/music/search"
         var address = URLComponents(url: Self.site, resolvingAgainstBaseURL: false)!
         address.path = path
@@ -24,14 +33,18 @@ struct ZopharSource: Sendable {
         return try Self.parsePage(await html(at: url), console: console, number: number, enabled: enabled)
     }
 
-    func album(for game: CatalogGame) async throws -> CatalogAlbum {
+    public func album(for game: CatalogGame) async throws -> CatalogAlbum {
         try Self.parseAlbum(await html(at: game.sourceURL), game: game)
     }
 
     private func html(at url: URL) async throws -> Data {
-        guard CatalogDestination.pages.contains(url) else { throw CatalogError.invalidAddress }
+        guard Self.pages.contains(url) else { throw CatalogError.invalidAddress }
         let (stream, response) = try await session.bytes(from: url)
-        try CatalogNetwork.validate(response, destination: .pages)
+        do {
+            try CatalogNetwork.validate(response, destination: Self.pages)
+        } catch CatalogError.http(let status) {
+            throw ZopharHTTPError(status: status)
+        }
         guard response.expectedContentLength <= Self.maxHTMLBytes,
               response.mimeType == "text/html" else { throw CatalogError.invalidPage }
 
@@ -67,7 +80,7 @@ struct ZopharSource: Sendable {
             guard let title = document.text(nameCell + "/a", in: row),
                   let href = document.text(nameCell + "/a/@href", in: row),
                   let url = URL(string: href, relativeTo: site)?.absoluteURL,
-                  CatalogDestination.pages.contains(url),
+                  Self.pages.contains(url),
                   let matched = enabled.first(where: { candidate in
                       let prefix = "/music/" + candidate.sourcePath + "/"
                       return url.path.hasPrefix(prefix) && !url.path.dropFirst(prefix.count).isEmpty
@@ -103,7 +116,7 @@ struct ZopharSource: Sendable {
         let archive = document.text(
             "//*[@id='mass_download']/a[contains(normalize-space(.),'Download original music files')]/@href"
         ).flatMap { URL(string: $0, relativeTo: game.sourceURL)?.absoluteURL }
-         .flatMap { CatalogDestination.archives.contains($0) && $0.pathExtension.lowercased() == "zip" ? $0 : nil }
+         .flatMap { Self.archives.contains($0) ? $0 : nil }
         let tracks = document.nodes("//table[@id='tracklist']//tr[td[@class='name']]")
             .enumerated().compactMap { index, row -> CatalogTrack? in
                 guard let name = document.text("./td[@class='name']", in: row) else { return nil }
@@ -124,4 +137,33 @@ struct ZopharSource: Sendable {
             tracks: tracks, archive: archive
         )
     }
+}
+
+extension CatalogConsole {
+    var sourcePath: String {
+        switch self {
+        case .snes: "nintendo-snes-spc"
+        case .nes: "nintendo-nes-nsf"
+        case .megaDrive: "sega-mega-drive-genesis"
+        case .masterSystem: "sega-master-system-vgm"
+        case .nintendo64: "nintendo-64-usf"
+        case .wii: "nintendo-wii"
+        }
+    }
+
+    var searchID: String {
+        switch self {
+        case .snes: "2"
+        case .nes: "1"
+        case .megaDrive: "8"
+        case .masterSystem: "7"
+        case .nintendo64: "10"
+        case .wii: "14"
+        }
+    }
+}
+
+private struct ZopharHTTPError: LocalizedError {
+    let status: Int
+    var errorDescription: String? { "O Zophar’s Domain respondeu com erro HTTP \(status)." }
 }
