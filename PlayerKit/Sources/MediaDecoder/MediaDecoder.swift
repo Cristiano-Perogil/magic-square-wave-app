@@ -20,6 +20,7 @@ public protocol StereoDecoder: AnyObject {
     var game: String? { get }
     var trackCount: Int { get }
     var loopEnabled: Bool { get set }
+    var willLoop: Bool { get }
     var ended: Bool { get }
 
     func renderFrames(into samples: UnsafeMutableBufferPointer<Int16>) throws -> Int
@@ -31,6 +32,15 @@ public enum MediaDecoder {
         case .spc, .nsf, .nsfe: SPCDecoder.maximumFileSize
         case .brstm, .bns: NintendoStream.maximumFileSize
         case .ast: NintendoAST.maximumFileSize
+        }
+    }
+
+    public static func embeddedTitle(in file: URL, trackIndex: Int) -> String? {
+        switch PlayableFormat(rawValue: file.pathExtension.lowercased()) {
+        case .spc, .nsfe:
+            return (try? open(file, trackIndex: trackIndex))?.title
+        case .nsf, .brstm, .bns, .ast, nil:
+            return nil
         }
     }
 
@@ -66,4 +76,6 @@ public enum MediaDecoder {
 
 extension SPCDecoder: StereoDecoder {
     public var outputSampleRate: Int { Self.sampleRate }
+    // With the playback limit disabled, GME keeps the emulated game audio running.
+    public var willLoop: Bool { loopEnabled }
 }

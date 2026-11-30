@@ -11,8 +11,14 @@ final class AppNotices {
     }
 
     var current: Notice?
+    var alert: Notice?
 
     func show(_ title: String, _ message: String) {
         current = Notice(title: title, message: message)
+    }
+
+    func showTitleNormalizationFailure(for album: String) {
+        alert = Notice(title: "Não foi possível normalizar os nomes",
+                       message: "“\(album)” está na biblioteca. As faixas sem correspondência mantiveram seus nomes.")
     }
 }

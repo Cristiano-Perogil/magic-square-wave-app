@@ -31,15 +31,25 @@ final class PlaylistTests: XCTestCase {
         let card = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "playlist-card", name)).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         card.tap()
-        app.buttons["play-playlist"].tap()
+        let shuffle = app.buttons["play-playlist"]
+        XCTAssertEqual(shuffle.label, "Reproduzir aleatoriamente")
+        shuffle.tap()
         let rows = app.buttons.matching(identifier: "playlist-track")
         let first = rows.element(boundBy: 0)
         let second = rows.element(boundBy: 1)
         let current = rows.matching(NSPredicate(format: "value == %@", "Reproduzindo")).firstMatch
         XCTAssertTrue(current.waitForExistence(timeout: 10))
         let firstWasPlaying = (first.value as? String) == "Reproduzindo"
+        XCTAssertEqual(shuffle.label, "Pausar reprodução aleatória")
         app.buttons["Próxima faixa"].firstMatch.tap()
-        assertPlaying(firstWasPlaying ? second : first)
+        let next = firstWasPlaying ? second : first
+        assertPlaying(next)
+        XCTAssertTrue(shuffle.isEnabled)
+        XCTAssertEqual(shuffle.label, "Pausar reprodução aleatória")
+        shuffle.tap()
+        XCTAssertTrue(shuffle.wait(for: \.label, toEqual: "Retomar reprodução aleatória", timeout: 10))
+        shuffle.tap()
+        assertPlaying(next)
 
         app.buttons["playlist-options"].tap()
         app.buttons["Editar playlist"].tap()
@@ -110,6 +120,33 @@ final class PlaylistTests: XCTestCase {
         app.buttons["playlist-options"].tap()
         app.buttons["Remover playlist"].tap()
         app.alerts["Remover playlist?"].buttons["Remover"].tap()
+    }
+
+    @MainActor
+    func testTimedPlaylistKeepsLoopUntilManualAdvance() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-playback.loopEnabled", "YES", "-playback.advanceAfterTrack", "YES"]
+        app.launch()
+        app.tabBars.buttons["Playlists"].tap()
+        let card = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "playlist-card", "Teste de loop cronológico"
+        )).firstMatch
+        try XCTSkipUnless(card.waitForExistence(timeout: 5), "Requires the timed playlist fixture in the app container.")
+        card.tap()
+        let rows = app.buttons.matching(identifier: "playlist-track")
+        let first = rows.element(boundBy: 0)
+        let second = rows.element(boundBy: 1)
+        first.tap()
+        assertPlaying(first)
+
+        let nextPlaying = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "Reproduzindo"), object: second
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [nextPlaying], timeout: 3), .timedOut)
+        assertPlaying(first)
+        app.buttons["Próxima faixa"].firstMatch.tap()
+        assertPlaying(second)
     }
 
     @MainActor

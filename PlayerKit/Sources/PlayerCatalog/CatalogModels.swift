@@ -151,19 +151,20 @@ public enum CatalogDownloadState: Equatable, Sendable {
     case ready
     case downloading(bytes: Int64, expected: Int64?)
     case importing
+    case normalizingTitles
     case available(issues: [String])
     case interrupted(message: String, canResume: Bool, issues: [String] = [])
 
     public var issues: [String] {
         switch self {
         case let .available(issues), let .interrupted(_, _, issues): issues
-        case .ready, .downloading, .importing: []
+        case .ready, .downloading, .importing, .normalizingTitles: []
         }
     }
 
     public var isActive: Bool {
         switch self {
-        case .downloading, .importing: true
+        case .downloading, .importing, .normalizingTitles: true
         default: false
         }
     }

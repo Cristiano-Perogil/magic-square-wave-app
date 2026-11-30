@@ -27,7 +27,9 @@ final class PlayerViewModel: SystemPlaybackControlling {
         suggestionToken = token
         let file = await mediaURL(track)
         guard suggestionToken == token else { return }
-        try await suggestionAudio.start(file: file, trackIndex: track.trackIndex, loopEnabled: false, maximumDuration: 20) { _ in }
+        try await suggestionAudio.start(
+            file: file, trackIndex: track.trackIndex, loopEnabled: false, durationLimit: .fixed(20)
+        ) { _ in }
         if suggestionToken != token { await suggestionAudio.stop() }
     }
 
@@ -70,7 +72,12 @@ final class PlayerViewModel: SystemPlaybackControlling {
         shuffleEnabled && playlistID == nil && playingAlbumID == game.id
     }
 
+    func isShuffling(_ playlist: SavedPlaylist) -> Bool {
+        shuffleEnabled && playingPlaylistID == playlist.id
+    }
+
     func toggleAlbumShuffle(_ game: LibraryGame) async {
+        guard !isChangingPlayback else { return }
         if isShuffling(game) {
             await togglePlayback()
         } else {
@@ -81,7 +88,8 @@ final class PlayerViewModel: SystemPlaybackControlling {
     }
 
     func togglePlaylistShuffle(_ playlist: SavedPlaylist) async {
-        if playlistID == playlist.id && shuffleEnabled && hasPlayback {
+        guard !isChangingPlayback else { return }
+        if isShuffling(playlist) {
             await togglePlayback()
         } else {
             let order = playlistTracks(playlist)
@@ -193,11 +201,12 @@ final class PlayerViewModel: SystemPlaybackControlling {
     }
 
     func prepareInitialSelection(_ track: Track) {
-        guard selection == nil, let album = games.first(where: { $0.tracks.contains(track) }) else { return }
-        selection = track
+        guard selection == nil, let album = games.first(where: { $0.tracks.contains { $0.id == track.id } }),
+              let resolved = album.tracks.first(where: { $0.id == track.id }) else { return }
+        selection = resolved
         selectedAlbumID = album.id
         queue = albumQueue(album)
-        queuePosition = queue.firstIndex { $0.track == track } ?? -1
+        queuePosition = queue.firstIndex { $0.track.id == track.id } ?? -1
     }
 
     func performLibraryRemoval(_ remove: () async -> Void) async {
@@ -253,27 +262,27 @@ final class PlayerViewModel: SystemPlaybackControlling {
         isChangingPlayback = true
         isStartingPlayback = true
         defer {
+            let pending = pendingPlaybackEvent
             isStartingPlayback = false
             pendingPlaybackEvent = nil
             isChangingPlayback = false
+            if let pending { applyPlaybackEvent(pending) }
         }
         let token = UUID()
         playbackToken = token
         do {
             await stopSuggestion()
             let file = await mediaURL(item.track)
-            let duration = item.entry?.duration
+            let duration = item.entry?.duration.map(AudioPlayback.DurationLimit.whenNotLooping)
             try await audio.start(file: file, trackIndex: item.track.trackIndex,
                                   loopEnabled: loopEnabled,
-                                  maximumDuration: duration) { [weak self] event in
+                                  durationLimit: duration) { [weak self] event in
                 Task { @MainActor in self?.finished(event, token: token) }
             }
             guard playbackToken == token else { return }
             select(items, at: position, playlistID: playlistID, order: order, shuffled: shuffled)
             playbackState = .playing
-            if let pendingPlaybackEvent {
-                applyPlaybackEvent(pendingPlaybackEvent)
-            } else {
+            if pendingPlaybackEvent == nil {
                 updateNowPlaying()
             }
         } catch {
@@ -377,13 +386,21 @@ final class PlayerViewModel: SystemPlaybackControlling {
     }
 
     private func finishTrack(at position: TimeInterval, advance: Bool) {
-        playbackState = .ended
         elapsed = max(elapsed, position)
-        guard advance, canGoNext else { return }
+        guard advance, canGoNext else {
+            playbackState = .ended
+            return
+        }
 
+        // Keep the transport in its current state while the next occurrence opens.
         let token = playbackToken
         Task {
-            guard playbackToken == token, playbackState == .ended else { return }
+            guard playbackToken == token else { return }
+            guard !isChangingPlayback, canGoNext else {
+                playbackState = .ended
+                updateNowPlaying()
+                return
+            }
             await next()
         }
     }
@@ -391,27 +408,36 @@ final class PlayerViewModel: SystemPlaybackControlling {
     func reconcileLibrary() async {
         if playlistID != nil, queue.indices.contains(queuePosition) {
             let current = queue[queuePosition]
-            let albums = Dictionary(uniqueKeysWithValues: games.map { ($0.id, Set($0.tracks.map(\.id))) })
-            queue.removeAll { albums[$0.albumID]?.contains($0.track.id) != true }
-            playlistOrder.removeAll { albums[$0.albumID]?.contains($0.track.id) != true }
-            if let position = queue.firstIndex(of: current) {
+            let albums = Dictionary(uniqueKeysWithValues: games.map { game in
+                (game.id, Dictionary(uniqueKeysWithValues: game.tracks.map { ($0.id, $0) }))
+            })
+            let refreshed: (PlaybackQueueItem) -> PlaybackQueueItem? = { item in
+                albums[item.albumID]?[item.track.id].map {
+                    PlaybackQueueItem(track: $0, albumID: item.albumID, entry: item.entry)
+                }
+            }
+            queue = queue.compactMap(refreshed)
+            playlistOrder = playlistOrder.compactMap(refreshed)
+            if let current = refreshed(current), let position = queue.firstIndex(of: current) {
                 queuePosition = position
+                selection = current.track
                 if hasPlayback { updateNowPlaying() }
             } else {
                 await clearSelection()
             }
         } else if let selection {
-            if let album = selectedAlbum, album.tracks.contains(selection) {
+            if let album = selectedAlbum, let current = album.tracks.first(where: { $0.id == selection.id }) {
+                self.selection = current
                 let ordered = albumQueue(album)
                 if shuffleEnabled {
-                    let retained = Set(album.tracks.map(\.id))
-                    queue.removeAll { !retained.contains($0.track.id) }
+                    let byID = Dictionary(uniqueKeysWithValues: ordered.map { ($0.track.id, $0) })
+                    queue = queue.compactMap { byID[$0.track.id] }
                     let queued = Set(queue.map { $0.track.id })
                     queue += ordered.filter { !queued.contains($0.track.id) }.shuffled()
                 } else {
                     queue = ordered
                 }
-                queuePosition = queue.firstIndex { $0.track == selection } ?? -1
+                queuePosition = queue.firstIndex { $0.track.id == selection.id } ?? -1
                 if hasPlayback { updateNowPlaying() }
             } else {
                 await clearSelection()

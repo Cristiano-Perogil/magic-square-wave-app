@@ -11,6 +11,7 @@ final class LibraryViewModel {
     }
 
     private let library: LibraryStore
+    private let resolveTitles: @Sendable (AlbumMetadata, TrackTitleInput) async throws -> [String: String]
     let artwork: LibraryArtworkModel
     let notices: AppNotices
     private var didLoad = false
@@ -18,13 +19,18 @@ final class LibraryViewModel {
     private(set) var games: [LibraryGame] = []
     private(set) var isLoading = true
     private(set) var isImporting = false
+    private(set) var normalizingAlbums: Set<String> = []
     @ObservationIgnored var didRefresh: (() async -> Void)?
     @ObservationIgnored var didRemove: (() async -> Void)?
 
-    init(library: LibraryStore, artwork: LibraryArtworkModel, notices: AppNotices) {
+    init(
+        library: LibraryStore, artwork: LibraryArtworkModel, notices: AppNotices,
+        resolveTitles: @escaping @Sendable (AlbumMetadata, TrackTitleInput) async throws -> [String: String]
+    ) {
         self.library = library
         self.artwork = artwork
         self.notices = notices
+        self.resolveTitles = resolveTitles
     }
 
     func load(
@@ -95,6 +101,31 @@ final class LibraryViewModel {
         await didRemove?()
     }
 
+    func normalizeTitles(for game: LibraryGame) async {
+        guard games.contains(where: { $0.id == game.id }), normalizingAlbums.insert(game.id).inserted else { return }
+        defer { normalizingAlbums.remove(game.id) }
+        do {
+            switch try await library.normalizeInstalledTitles(albumID: game.id, resolve: resolveTitles) {
+            case .updated:
+                await refresh()
+                return
+            case .unchanged:
+                notices.alert = AppNotices.Notice(title: "Nenhum título novo",
+                                                 message: "As correspondências confirmadas já estavam salvas.")
+                return
+            case .unavailable:
+                break
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            // The same notice covers an unavailable reference and an empty result.
+        }
+        if games.contains(where: { $0.id == game.id }) {
+            notices.showTitleNormalizationFailure(for: game.name)
+        }
+    }
+
     func relationships(for albumID: String) async throws -> [String: String] {
         try await library.trackRelationships(for: albumID)
     }
@@ -119,7 +150,10 @@ final class LibraryViewModel {
                 if $0.trackIndex != $1.trackIndex { return $0.trackIndex < $1.trackIndex }
                 return $0.id < $1.id
             }
-            return LibraryGame(id: album.id, name: album.title, platform: album.platform, tracks: members, metadata: album.metadata)
+            let titled = members.map { track in
+                album.metadata?.trackTitles?[track.id].map(track.withTitle) ?? track
+            }
+            return LibraryGame(id: album.id, name: album.title, platform: album.platform, tracks: titled, metadata: album.metadata)
         }.sorted {
             let order = $0.name.localizedStandardCompare($1.name)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending

@@ -44,6 +44,8 @@ Em **Playlists → + → Criar com IA**, descreva a experiência com jogos já p
 
 Revise as associações sugeridas, ouça prévias e aceite as faixas desejadas antes de continuar para a edição da playlist. As relações confirmadas ficam salvas por álbum e são removidas junto dele. A ordem e a cobertura dependem das fontes encontradas. A identificação automática das músicas e a cronologia podem ter lacunas ou imprecisões. [Fluxo e limitações](SDD_Player_VGM.md#geração-local)
 
+Com **Loop de faixas** ligado, faixas que se repetem ficam na ocorrência atual da playlist até você avançar. A duração sugerida pela cronologia se aplica aos trechos reproduzidos sem loop.
+
 ## Capas do SteamGridDB
 
 Em **Configurações → Capas do SteamGridDB**, abra a página da API do SteamGridDB, gere uma chave pessoal e cole-a no campo seguro do app. A chave fica no Chaves do iOS. [Página da API](https://www.steamgriddb.com/profile/preferences/api)
@@ -55,6 +57,10 @@ O app prioriza a busca dos álbuns recém-adicionados e tenta preencher capas qu
 O diretório `Super Mario World (EMU)` é reservado para uma coleção local de arquivos SPC que pode ser carregada na primeira abertura. Os SPCs dessa coleção ficam fora do repositório. Para usar uma cópia que você tenha direito de utilizar, coloque seus arquivos nessa pasta antes de compilar. Uma instalação nova sem esses arquivos inicia com a biblioteca vazia e permite importar pelo próprio app.
 
 O catálogo consulta o Zophar para metadados e downloads. A disponibilidade e os termos dos materiais publicados no catálogo são determinados pelo respectivo site.
+
+Nos downloads de **SNES, NES/Famicom e Wii**, o app verifica títulos antes de adicionar o álbum. Usa os metadados internos de SPC e NSFE, os índices de playlists M3U para NSF e as referências cadastradas por edição para títulos ainda pendentes. As faixas sem correspondência mantêm seus nomes originais. [Regras e fontes da normalização](SDD_Player_VGM.md#normalização-de-nomes-de-faixas)
+
+Em qualquer álbum da Biblioteca, abra o menu **…** e selecione **Normalizar nomes das faixas**. A consulta verifica os metadados das faixas instaladas e usa uma referência externa quando houver uma edição compatível. Os títulos confirmados são salvos sem baixar a mídia novamente.
 
 ### Trilhas de Nintendo Wii
 

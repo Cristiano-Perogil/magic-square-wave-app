@@ -16,7 +16,8 @@ public protocol CatalogLibrary: Sendable {
     static func archiveByteLimit(profile: ArchiveProfile) throws -> Int
     func catalogStatus() async throws -> CatalogLibraryStatus
     func importCatalogArchive(
-        _ url: URL, id: String, title: String, metadata: AlbumMetadata?, profile: ArchiveProfile?
+        _ url: URL, id: String, title: String, metadata: AlbumMetadata?, profile: ArchiveProfile?,
+        normalize: NormalizeTrackTitles?
     ) async throws -> ImportReport
 }
 

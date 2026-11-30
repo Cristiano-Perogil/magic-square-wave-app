@@ -4,6 +4,7 @@ struct ShuffleButton: View {
     let isActive: Bool
     let isPlaying: Bool
     let didFinish: Bool
+    let isAvailable: Bool
     let action: () -> Void
 
     private var label: LocalizedStringKey {
@@ -26,6 +27,7 @@ struct ShuffleButton: View {
         }
         .buttonStyle(.glassProminent)
         .tint(AppColor.accent)
+        .disabled(!isAvailable)
         .accessibilityLabel(label)
     }
 }

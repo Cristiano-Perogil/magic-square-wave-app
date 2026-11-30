@@ -7,6 +7,7 @@ import PlayerStorage
 import PlayerDomain
 import SPCDecoder
 import Testing
+import TrackMetadata
 
 private let fixtures = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().appending(path: "Fixtures")
@@ -390,6 +391,25 @@ private func zip(_ entries: [(String, Data)], compression: UInt32 = 6) throws ->
 
 @Test(arguments: [PlayableFormat.spc, .nsf, .nsfe])
 func disablingLoopEndsEmulatedTracksAtTheirPlaybackLimit(format: PlayableFormat) throws {
+    let fixture = try emulatedPlaybackFixture(for: format)
+    let decoder = try MediaDecoder.open(fixture.data, as: format)
+    #expect(decoder.willLoop)
+    decoder.loopEnabled = false
+    #expect(!decoder.willLoop)
+    let expectedFrames = fixture.duration * decoder.outputSampleRate / 1_000
+    var frames = 0
+    var buffer = [Int16](repeating: 0, count: 4096)
+    while !decoder.ended, frames <= expectedFrames {
+        let count = try buffer.withUnsafeMutableBufferPointer { try decoder.renderFrames(into: $0) }
+        try #require(count > 0)
+        frames += count
+    }
+    #expect(frames == expectedFrames)
+    #expect(decoder.ended)
+    #expect(try buffer.withUnsafeMutableBufferPointer { try decoder.renderFrames(into: $0) } == 0)
+}
+
+func emulatedPlaybackFixture(for format: PlayableFormat) throws -> (data: Data, duration: Int) {
     let data: Data
     let duration: Int
     switch format {
@@ -420,24 +440,9 @@ func disablingLoopEndsEmulatedTracksAtTheirPlaybackLimit(format: PlayableFormat)
             data = nsfe
         }
     case .brstm, .bns, .ast:
-        Issue.record("Expected an emulated test format")
-        return
+        throw MediaDecodeError.invalidFile
     }
-
-    let decoder = try MediaDecoder.open(data, as: format)
-    #expect(decoder.loopEnabled)
-    decoder.loopEnabled = false
-    let expectedFrames = duration * decoder.outputSampleRate / 1_000
-    var frames = 0
-    var buffer = [Int16](repeating: 0, count: 4096)
-    while !decoder.ended, frames <= expectedFrames {
-        let count = try buffer.withUnsafeMutableBufferPointer { try decoder.renderFrames(into: $0) }
-        try #require(count > 0)
-        frames += count
-    }
-    #expect(frames == expectedFrames)
-    #expect(decoder.ended)
-    #expect(try buffer.withUnsafeMutableBufferPointer { try decoder.renderFrames(into: $0) } == 0)
+    return (data, duration)
 }
 
 @Test func wiiArchiveStreamsLargeUnsupportedAudioAndKeepsPlayableTracks() async throws {
@@ -475,7 +480,13 @@ func disablingLoopEndsEmulatedTracksAtTheirPlaybackLimit(format: PlayableFormat)
         let archive = try zip([("01 Banner.bns", wiiBNSSample())])
         let original = FixtureCatalogProvider(name: "Original", id: "original:7")
         let transfer = FixtureCatalogTransfer(archive: archive)
-        let client = CatalogClient(library: store, provider: original, transfer: transfer)
+        let client = CatalogClient(
+            library: store, provider: original, transfer: transfer, titleNormalizationPlatforms: [.wii],
+            titleResolver: { _, tracks in
+                try await Task.sleep(for: .milliseconds(200))
+                return TrackTitleNormalizer.titles(for: tracks, references: [.init(filename: "01 Banner.bns", title: "Title Screen")])
+            }
+        )
 
         let browse = CatalogBrowseModel(service: client, console: nil, searchDelay: .zero)
         browse.search = "Fixture"
@@ -500,6 +511,11 @@ func disablingLoopEndsEmulatedTracksAtTheirPlaybackLimit(format: PlayableFormat)
         detail.startDownload()
         #expect(detail.downloadState.isActive)
         let timeout = ContinuousClock.now + .seconds(5)
+        while detail.downloadState.isActive && detail.downloadState != .normalizingTitles, ContinuousClock.now < timeout {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(detail.downloadState == .normalizingTitles)
+        #expect(try await store.tracks().isEmpty)
         while detail.downloadState.isActive, ContinuousClock.now < timeout {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -528,6 +544,7 @@ func disablingLoopEndsEmulatedTracksAtTheirPlaybackLimit(format: PlayableFormat)
         #expect(!nextClient.canStart(replacementAlbum))
         let sameAlbum = try #require(try await reopened.snapshot().artworkAlbums.first)
         #expect(sameAlbum.id == local.id)
+        #expect(sameAlbum.metadata?.trackTitles == [track: "Title Screen"])
         let imageURL = try #require(sameAlbum.imageURL)
         #expect(try Data(contentsOf: imageURL) == cover)
         #expect(try await reopened.trackRelationships(for: local.id) == ["intro": track])
@@ -579,5 +596,133 @@ private struct FixtureCatalogTransfer: CatalogArchiveTransfer {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".zip")
         try archive.write(to: file)
         return file
+    }
+}
+
+@Test func catalogImportsOriginalNamesAndAllowsInstalledTitleRetryAfterFailure() async throws {
+    try await withLibrary { root, store in
+        let file = try write(zip([("Raw_00.bns", wiiBNSSample())]), named: "test.zip", to: root)
+        let report = try await store.importCatalogArchive(
+            file, id: "source:raw", title: "Test", metadata: .init(
+                title: "Test", releaseDate: nil, manufacturer: nil, platform: "Nintendo Wii"
+            )
+        ) { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        #expect(report.titleNormalizationFailed)
+        #expect(report.added == 1)
+        let snapshot = try await store.snapshot()
+        #expect(snapshot.tracks.first?.title == "Raw_00")
+        #expect(snapshot.artworkAlbums.first?.metadata?.trackTitles == nil)
+        let staging = root.appending(path: "Library/Staging")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
+
+        let album = try #require(snapshot.artworkAlbums.first)
+        let track = try #require(snapshot.tracks.first)
+        let mediaURL = await store.mediaURL(for: track)
+        let bytes = try Data(contentsOf: mediaURL)
+        try await store.saveTrackRelationship(albumID: album.id, key: "opening", trackID: track.id)
+        let count = try await store.normalizeInstalledTitles(albumID: album.id) { metadata, input in
+            #expect(metadata.title == "Test")
+            #expect(input.tracks == [track])
+            return [track.id: "Opening Theme", "missing": "Removed Track"]
+        }
+        #expect(count == .updated(1))
+        let duplicate = try await store.normalizeInstalledTitles(albumID: album.id) { _, _ in [track.id: "Other"] }
+        #expect(duplicate == .unchanged)
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        let updated = try await reopened.snapshot()
+        #expect(updated.tracks == [track])
+        #expect(updated.artworkAlbums.first?.id == album.id)
+        #expect(updated.artworkAlbums.first?.metadata?.trackTitles == [track.id: "Opening Theme"])
+        #expect(try await reopened.trackRelationships(for: album.id) == ["opening": track.id])
+        #expect(try Data(contentsOf: mediaURL) == bytes)
+    }
+}
+
+@Test func installedTitleNormalizationWorksForLocalAlbumsAndCleansUpTheirMetadata() async throws {
+    try await withLibrary { root, store in
+        let file = try write(fixture(overworld), named: "Local.spc", to: root)
+        _ = try await store.importFile(file)
+        let snapshot = try await store.snapshot()
+        let album = try #require(snapshot.artworkAlbums.first)
+        let track = try #require(snapshot.tracks.first)
+        #expect(album.metadata == nil)
+        let catalog = TrackTitleCatalog()
+        let resolved = try await store.normalizeInstalledTitles(albumID: album.id, resolve: catalog.resolveInstalledTitles)
+        #expect(resolved == .updated(1))
+
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        let updated = try await reopened.snapshot()
+        #expect(updated.artworkAlbums.first?.id == album.id)
+        #expect(updated.metadata[track.id]?.trackTitles == [track.id: track.title])
+        let metadataURL = root.appending(path: "Library/AlbumMetadata/\(album.id).json")
+        #expect(FileManager.default.fileExists(atPath: metadataURL.path))
+        try await reopened.remove(albumID: album.id)
+        #expect(!FileManager.default.fileExists(atPath: metadataURL.path))
+
+        let rawFile = try write(wiiBNSSample(), named: "Raw.bns", to: root)
+        _ = try await reopened.importFile(rawFile)
+        let rawAlbum = try #require(try await reopened.snapshot().artworkAlbums.first)
+        let noMatch = try await reopened.normalizeInstalledTitles(albumID: rawAlbum.id, resolve: catalog.resolveInstalledTitles)
+        #expect(noMatch == .unavailable)
+        #expect(try await reopened.snapshot().artworkAlbums.first?.metadata == nil)
+    }
+}
+
+@Test func catalogPublishesNESPlaylistTitlesWithoutChangingAudioIndices() async throws {
+    try await withLibrary { root, store in
+        let fixture = fixtures.appending(path: "game-music-emu-test.nsf")
+        var data = try Data(contentsOf: fixture)
+        data[6] = 2
+        let playlist = Data("test.nsf::NSF,02,Second\ntest.nsf::NSF,01,First\n".utf8)
+        let file = try write(zip([("test.nsf", data), ("test.m3u", playlist)]), named: "nes.zip", to: root)
+        let result = try await store.importCatalogArchive(
+            file, id: "test:/nes", title: "Fixture", metadata: .init(
+                title: "Fixture", releaseDate: nil, manufacturer: nil, platform: "NES / Famicom"
+            ), normalize: { TrackTitleNormalizer.titles(for: $0) }
+        )
+        #expect(result.added == 2)
+        #expect(!result.titleNormalizationFailed)
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        let snapshot = try await reopened.snapshot()
+        let tracks = snapshot.tracks.sorted { $0.trackIndex < $1.trackIndex }
+        let labels = try #require(snapshot.artworkAlbums.first?.metadata?.trackTitles)
+        #expect(tracks.map { labels[$0.id] } == ["First", "Second"])
+        #expect(tracks.map(\.trackIndex) == [0, 1])
+        #expect(Set(tracks.map(\.storageName)).count == 1)
+    }
+}
+
+@Test func archiveNormalizationUsesEmbeddedSPCAndReorderedNSFELabels() async throws {
+    try await withLibrary { root, store in
+        let source = try Data(contentsOf: fixtures.appending(path: "game-music-emu-test.nsf"))
+        var nsfe = Data("NSFE".utf8)
+        func appendChunk(_ id: String, _ data: Data) {
+            let size = UInt32(data.count).littleEndian
+            nsfe.append(contentsOf: withUnsafeBytes(of: size, Array.init))
+            nsfe.append(contentsOf: id.utf8)
+            nsfe.append(data)
+        }
+        appendChunk("INFO", Data(source[8..<14]) + Data(source[0x7a..<0x7c]) + Data([2, 0]))
+        appendChunk("DATA", Data(source.dropFirst(0x80)))
+        appendChunk("tlbl", Data("First Tune\0Second Tune\0".utf8))
+        appendChunk("plst", Data([1, 0]))
+        appendChunk("NEND", Data())
+        let file = try write(zip([("raw.spc", fixture(overworld)), ("raw.nsfe", nsfe)]), named: "titles.zip", to: root)
+        let result = try await store.importCatalogArchive(
+            file, id: "fixture:embedded", title: "Fixture",
+            metadata: .init(title: "Fixture", releaseDate: nil, manufacturer: nil, platform: "Fixture"),
+            normalize: { TrackTitleNormalizer.titles(for: $0) }
+        )
+        #expect(result.added == 3)
+        #expect(!result.titleNormalizationFailed)
+        let snapshot = try await store.snapshot()
+        let names = try #require(snapshot.artworkAlbums.first?.metadata?.trackTitles)
+        let spc = try #require(snapshot.tracks.first { $0.format == .spc })
+        #expect(names[spc.id] == spc.title)
+        #expect(spc.title != "raw")
+        let tunes = snapshot.tracks.filter { $0.format == .nsfe }.sorted { $0.trackIndex < $1.trackIndex }
+        #expect(tunes.map { names[$0.id] } == ["Second Tune", "First Tune"])
     }
 }

@@ -47,7 +47,7 @@ struct LibraryPage: View {
             }
             .navigationDestination(for: String.self) { id in
                 if let game = library.games.first(where: { $0.id == id }) {
-                    AlbumPage(model: model, game: game) { pendingRemoval = $0 }
+                    AlbumPage(model: model, library: library, game: game) { pendingRemoval = $0 }
                 }
             }
         }

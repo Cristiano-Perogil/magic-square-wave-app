@@ -19,13 +19,19 @@ struct MagicSquareWavesApp: App {
             library: store, provider: SteamGridDB(),
             credentials: ArtworkCredentials(service: "dev.magic-square-waves.steamgriddb")
         )
-        let library = LibraryViewModel(library: store, artwork: artwork, notices: notices)
+        let titleCatalog = TrackTitleCatalog()
+        let library = LibraryViewModel(library: store, artwork: artwork, notices: notices,
+                                       resolveTitles: titleCatalog.resolveInstalledTitles)
         let player = PlayerViewModel(library: library, audio: AudioPlayback(),
                                      preferences: PlaybackPreferences(defaults: .standard),
                                      mediaURL: { track in await store.mediaURL(for: track) })
-        let catalog = CatalogClient(library: store, provider: ZopharSource()) { [weak library] in
-            await library?.refresh()
-        }
+        let catalog = CatalogClient(
+            library: store, provider: ZopharSource(),
+            titleNormalizationPlatforms: Set(CatalogConsole.allCases.filter(\.canImport)),
+            titleResolver: titleCatalog.resolve,
+            normalizationFailed: { [weak notices] title in notices?.showTitleNormalizationFailure(for: title) },
+            didImport: { [weak library] in await library?.refresh() }
+        )
         library.didRefresh = { [weak player] in await player?.reconcileLibrary() }
         library.didRemove = { [weak catalog] in await catalog?.refreshLibraryStatus() }
         artwork.notify = { [weak notices] title, message in notices?.show(title, message) }

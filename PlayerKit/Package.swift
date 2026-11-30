@@ -5,7 +5,7 @@ let package = Package(
     name: "PlayerKit",
     platforms: [.iOS(.v26), .macOS(.v26)],
     products: [
-        .library(name: "PlayerKit", targets: ["PlayerDomain", "PlayerStorage", "PlayerAudio", "PlayerCatalog"]),
+        .library(name: "PlayerKit", targets: ["PlayerDomain", "PlayerStorage", "PlayerAudio", "PlayerCatalog", "TrackMetadata"]),
     ],
     targets: [
         .target(name: "PlayerDomain"),
@@ -23,8 +23,9 @@ let package = Package(
             resources: [.process("Resources")]
         ),
         .target(name: "PlayerAudio", dependencies: ["MediaDecoder"]),
-        .target(name: "PlayerCatalog", dependencies: ["PlayerStorage"], resources: [.process("Resources")]),
-        .testTarget(name: "PlayerKitTests", dependencies: ["PlayerStorage", "PlayerCatalog", "SPCDecoder", "MediaDecoder", "PlayerAudio", "CMiniz"], exclude: ["Fixtures"]),
+        .target(name: "TrackMetadata", dependencies: ["PlayerDomain"]),
+        .target(name: "PlayerCatalog", dependencies: ["PlayerStorage", "TrackMetadata"], resources: [.process("Resources")]),
+        .testTarget(name: "PlayerKitTests", dependencies: ["PlayerStorage", "PlayerCatalog", "SPCDecoder", "MediaDecoder", "PlayerAudio", "TrackMetadata", "CMiniz"], exclude: ["Fixtures"]),
     ],
     cxxLanguageStandard: .cxx17
 )

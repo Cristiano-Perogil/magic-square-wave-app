@@ -16,7 +16,8 @@ final class NintendoStream: StereoDecoder {
     let game: String? = nil
     let trackCount = 1
     var loopEnabled = true
-    var ended: Bool { (!loopEnabled || header.loopStart == nil) && position == header.sampleCount }
+    var willLoop: Bool { loopEnabled && header.loopStart != nil }
+    var ended: Bool { !willLoop && position == header.sampleCount }
 
     init(data: Data, format: PlayableFormat) throws {
         self.data = data

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AlbumPage: View {
     let model: PlayerViewModel
+    let library: LibraryViewModel
     let game: LibraryGame
     let remove: (LibraryViewModel.Removal) -> Void
 
@@ -11,6 +12,7 @@ struct AlbumPage: View {
             .compactMap { $0 }
         let platform = game.platform
         let isShuffling = model.isShuffling(game)
+        let isNormalizing = library.normalizingAlbums.contains(game.id)
 
         return List {
             Section {
@@ -20,7 +22,8 @@ struct AlbumPage: View {
                 .padding(.vertical)
                 HStack {
                     Spacer(minLength: 0)
-                    ShuffleButton(isActive: isShuffling, isPlaying: model.isPlaying, didFinish: model.didFinishPlayback) {
+                    ShuffleButton(isActive: isShuffling, isPlaying: model.isPlaying,
+                                  didFinish: model.didFinishPlayback, isAvailable: !game.tracks.isEmpty) {
                         Task { await model.toggleAlbumShuffle(game) }
                     }
                     .accessibilityValue(isShuffling ? playbackStatus : "")
@@ -48,12 +51,20 @@ struct AlbumPage: View {
                         }
                         .disabled(searching)
                     }
+                    Button("Normalizar nomes das faixas", systemImage: "text.badge.checkmark") {
+                        Task { await library.normalizeTitles(for: game) }
+                    }
+                    .disabled(isNormalizing)
                     RemovalMenuButton(title: "Remover álbum") {
                         remove(.init(albumID: game.id, trackID: nil))
                     }
                 } label: {
-                    Label("Opções do álbum", systemImage: "ellipsis")
-                        .labelStyle(.iconOnly)
+                    if isNormalizing {
+                        LoadingIndicator("Normalizando nomes das faixas", showsLabel: false)
+                    } else {
+                        Label("Opções do álbum", systemImage: "ellipsis")
+                            .labelStyle(.iconOnly)
+                    }
                 }
                 .accessibilityIdentifier("album-options")
             }

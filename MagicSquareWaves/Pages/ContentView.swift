@@ -74,6 +74,14 @@ struct ContentView: View {
                 }
             }
         }
+        .alert(notices.alert?.title ?? "", isPresented: Binding(
+            get: { notices.alert != nil },
+            set: { if !$0 { notices.alert = nil } }
+        ), presenting: notices.alert) { _ in
+            Button("OK", role: .cancel) { notices.alert = nil }
+        } message: { notice in
+            Text(notice.message)
+        }
         .task(id: model.isPlaying) {
             guard model.isPlaying else { return }
             while !Task.isCancelled {

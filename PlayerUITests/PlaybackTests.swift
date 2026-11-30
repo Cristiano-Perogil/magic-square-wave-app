@@ -107,6 +107,23 @@ final class PlaybackTests: XCTestCase {
     }
 
     @MainActor
+    func testAlbumWithoutTitleReferenceStillOffersNormalization() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let game = album(in: app, catalogID: "test:/finite-wii")
+        try XCTSkipUnless(game.waitForExistence(timeout: 5), "Requires the synthetic finite Wii album.")
+        game.tap()
+        app.buttons["album-options"].tap()
+        app.buttons["Normalizar nomes das faixas"].tap()
+
+        let alert = app.alerts["Não foi possível normalizar os nomes"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(app.buttons["track-Teste de fim.bns"].exists)
+    }
+
+    @MainActor
     func testNaturalEndAdvancesOnlyWhenEnabledInAlbum() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

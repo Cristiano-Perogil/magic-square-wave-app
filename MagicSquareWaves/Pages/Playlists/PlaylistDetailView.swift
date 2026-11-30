@@ -10,17 +10,17 @@ struct PlaylistDetailView: View {
     var body: some View {
         let tracks = player.playlistTracks(playlist)
         let isCurrent = player.playingPlaylistID == playlist.id
-        let shuffling = isCurrent && player.shuffleEnabled
+        let shuffling = player.isShuffling(playlist)
         return List {
             Section {
                 VStack(spacing: 12) {
                     CollectionHeader(title: playlist.title, subtitle: TrackCountLabel.text(tracks.count)) {
                         PlaylistCover(data: playlist.artwork)
                     }
-                    ShuffleButton(isActive: shuffling, isPlaying: player.isPlaying, didFinish: player.didFinishPlayback) {
+                    ShuffleButton(isActive: shuffling, isPlaying: player.isPlaying,
+                                  didFinish: player.didFinishPlayback, isAvailable: !tracks.isEmpty) {
                         Task { await player.togglePlaylistShuffle(playlist) }
                     }
-                    .disabled(tracks.isEmpty || player.isChangingPlayback)
                     .accessibilityIdentifier("play-playlist")
                 }
                 .multilineTextAlignment(.center)
