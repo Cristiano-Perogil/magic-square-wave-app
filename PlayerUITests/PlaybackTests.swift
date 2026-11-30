@@ -107,6 +107,44 @@ final class PlaybackTests: XCTestCase {
     }
 
     @MainActor
+    func testAlbumWithoutTitleReferenceStillOffersNormalization() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let game = album(in: app, catalogID: "test:/finite-wii")
+        try XCTSkipUnless(game.waitForExistence(timeout: 5), "Requires the synthetic finite Wii album.")
+        game.tap()
+        app.buttons["album-options"].tap()
+        app.buttons["Normalizar nomes das faixas"].tap()
+
+        let alert = app.alerts["Não foi possível normalizar os nomes"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(app.buttons["track-Teste de fim.bns"].exists)
+    }
+
+    @MainActor
+    func testNaturalEndAdvancesOnlyWhenEnabledInAlbum() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for advance in [false, true] {
+            app.launchArguments = ["-playback.loopEnabled", "NO", "-playback.advanceAfterTrack", advance ? "YES" : "NO"]
+            app.launch()
+            let album = seedAlbum(in: app)
+            try XCTSkipUnless(album.waitForExistence(timeout: 8), "Requires the local Super Mario World collection.")
+            album.tap()
+            let first = app.buttons["track-01 Nintendo Logo.spc"]
+            first.tap()
+            let expected = advance ? app.buttons["track-02 Title.spc"] : first
+            let state = advance ? "Reproduzindo" : "Concluída"
+            let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", state), object: expected)
+            XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 12), .completed)
+            XCTAssertTrue(app.buttons["open-now-playing"].exists)
+            app.terminate()
+        }
+    }
+
+    @MainActor
     private func seedAlbum(in app: XCUIApplication) -> XCUIElement {
         album(in: app, catalogID: "zophar:/music/nintendo-snes-spc/super-mario-world")
     }

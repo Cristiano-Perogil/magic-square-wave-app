@@ -1,0 +1,14 @@
+import SwiftUI
+
+enum AppColor {
+    static let accent = Color.mint
+    static let onAccent = Color.black
+    static let text = Color.primary
+    static let secondaryText = Color.secondary
+    static let destructiveIcon = UIColor.systemRed
+    static let playerStart = Color(red: 0.08, green: 0.22, blue: 0.25)
+    static let playerEnd = Color.black
+    static let coverStart = Color(red: 0.13, green: 0.35, blue: 0.37)
+    static let coverEnd = Color(red: 0.08, green: 0.15, blue: 0.24)
+    static let artworkShadow = Color.black.opacity(0.28)
+}

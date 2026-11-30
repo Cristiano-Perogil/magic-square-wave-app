@@ -14,8 +14,18 @@ struct ZIPTracks {
         [0x1f, 0x8b], [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c], [0x52, 0x61, 0x72, 0x21, 0x1a, 7],
     ]
 
+    private struct Entry {
+        let index: UInt32
+        let stat: mz_zip_archive_file_stat
+        let path: String
+        let ext: String
+        let format: PlayableFormat?
+        let canStage: Bool
+    }
+
     static func read(
-        _ url: URL, policies: ImportPolicies, profile: ArchiveProfile?, consume: (String, Data) throws -> Void
+        _ url: URL, policies: ImportPolicies, profile: ArchiveProfile?,
+        playlist: ((Data) -> Void)? = nil, consume: (String, Data) throws -> Void
     ) throws -> [String] {
         var zip = mz_zip_archive()
         // Bound native ZIP bookkeeping independently of the larger Wii archive budget.
@@ -35,7 +45,7 @@ struct ZIPTracks {
 
         let count = mz_zip_reader_get_num_files(&zip)
         guard count <= max(policies.standard.entries, policies.wii.entries) else { throw ImportError.limitExceeded }
-        let files = try (0..<count).map { index in
+        let files = try (0..<count).map { index -> Entry in
             var stat = mz_zip_archive_file_stat()
             guard mz_zip_reader_file_stat(&zip, index, &stat) != 0,
                   stat.m_is_supported != 0 else { throw ImportError.invalidArchive }
@@ -43,7 +53,7 @@ struct ZIPTracks {
             let ext = (path as NSString).pathExtension.lowercased()
             let format = PlayableFormat(rawValue: ext)
             let canStage = format.map { stat.m_uncomp_size <= MediaDecoder.maximumFileSize(for: $0) } ?? false
-            return (index: index, stat: stat, path: path, ext: ext, format: format, canStage: canStage)
+            return Entry(index: index, stat: stat, path: path, ext: ext, format: format, canStage: canStage)
         }
         // A manual ZIP can use the Wii budget when it contains a Wii audio entry. Catalog jobs supply their profile.
         let containsWii = files.contains { $0.stat.m_is_directory == 0 && $0.format?.platformKey == "wii" }
@@ -55,11 +65,12 @@ struct ZIPTracks {
         var total: UInt64 = 0
         var stagedBytes: Int64 = 0
         var paths: Set<String> = []
-        for (index, stat, path, ext, _, canStage) in files {
+        for entry in files {
+            let stat = entry.stat
             let mode = (stat.m_external_attr >> 16) & 0xf000
             guard mode == 0 || mode == 0x4000 || mode == 0x8000,
                   stat.m_external_attr & 0x0400 == 0,
-                  paths.insert(path.precomposedStringWithCanonicalMapping.lowercased()).inserted else {
+                  paths.insert(entry.path.precomposedStringWithCanonicalMapping.lowercased()).inserted else {
                 throw ImportError.unsafeArchive
             }
             guard stat.m_uncomp_size <= limits.entryBytes else { throw ImportError.limitExceeded }
@@ -67,35 +78,52 @@ struct ZIPTracks {
             guard total <= limits.expandedBytes else { throw ImportError.limitExceeded }
 
             let validation = UInt32(MZ_ZIP_FLAG_VALIDATE_HEADERS_ONLY.rawValue)
-            guard mz_zip_validate_file(&zip, index, validation) != 0 else {
+            guard mz_zip_validate_file(&zip, entry.index, validation) != 0 else {
                 throw ImportError.invalidArchive
             }
             if stat.m_is_directory != 0 {
                 guard stat.m_uncomp_size == 0 else { throw ImportError.invalidArchive }
                 continue
             }
-            guard !archiveExtensions.contains(ext) else { throw ImportError.unsafeArchive }
-            if canStage { stagedBytes += Int64(stat.m_uncomp_size) }
+            guard !archiveExtensions.contains(entry.ext) else { throw ImportError.unsafeArchive }
+            if entry.canStage { stagedBytes += Int64(stat.m_uncomp_size) }
         }
         // Prepared audio and its final copies share the same volume until the database commits.
         try ArchiveDiskSpace.require(stagedBytes * 2, at: url.deletingLastPathComponent())
 
+        return try extract(&zip, entries: files, playlist: playlist, consume: consume)
+    }
+
+    private static func extract(
+        _ zip: inout mz_zip_archive, entries files: [Entry],
+        playlist: ((Data) -> Void)?, consume: (String, Data) throws -> Void
+    ) throws -> [String] {
         var issues: [String] = []
-        for (index, stat, path, ext, format, canStage) in files where stat.m_is_directory == 0 {
-            let name = (path as NSString).lastPathComponent
-            if canStage {
+        var playlistBytes = 0
+        for entry in files where entry.stat.m_is_directory == 0 {
+            let stat = entry.stat
+            let ext = entry.ext
+            let name = (entry.path as NSString).lastPathComponent
+            let readPlaylist = playlist != nil && (ext == "m3u" || ext == "m3u8")
+                && stat.m_uncomp_size <= 64 * 1_024 && playlistBytes + Int(stat.m_uncomp_size) <= 256 * 1_024
+            if entry.canStage || readPlaylist {
                 var extracted = Data(count: max(1, Int(stat.m_uncomp_size)))
                 let verified = extracted.withUnsafeMutableBytes { buffer in
-                    mz_zip_reader_extract_to_mem(&zip, index, buffer.baseAddress, buffer.count, 0)
+                    mz_zip_reader_extract_to_mem(&zip, entry.index, buffer.baseAddress, buffer.count, 0)
                 }
                 guard verified != 0 else { throw ImportError.invalidArchive }
                 extracted.count = Int(stat.m_uncomp_size)
                 try validateSignature(extracted, ext: ext)
-                try consume(name, extracted)
+                if readPlaylist {
+                    playlistBytes += extracted.count
+                    playlist?(extracted)
+                } else {
+                    try consume(name, extracted)
+                }
             } else {
                 // Check the full CRC without keeping an unsupported or oversized entry in memory.
-                try validateSignature(verifiedPrefix(&zip, index: index), ext: ext)
-                if format != nil {
+                try validateSignature(verifiedPrefix(&zip, index: entry.index), ext: ext)
+                if entry.format != nil {
                     issues.append("\(name) — faixa acima do limite de tamanho do formato.")
                 } else if unsupportedAudio.contains(ext) {
                     issues.append("\(name) — formato ainda indisponível.")

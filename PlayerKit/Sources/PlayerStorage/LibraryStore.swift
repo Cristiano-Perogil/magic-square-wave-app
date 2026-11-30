@@ -4,6 +4,8 @@ import PlayerDomain
 import MediaDecoder
 import SwiftData
 
+public typealias NormalizeTrackTitles = @Sendable (TrackTitleInput) async throws -> [String: String]
+
 enum LibrarySchema: VersionedSchema {
     static var versionIdentifier: Schema.Version { .init(1, 0, 0) }
     static var models: [any PersistentModel.Type] { [TrackRecord.self] }
@@ -102,6 +104,10 @@ public struct LibrarySnapshot: Sendable {
     public let artworkAlbums: [LibraryArtworkAlbum]
 }
 
+public enum InstalledTitleNormalization: Equatable, Sendable {
+    case updated(Int), unchanged, unavailable
+}
+
 public actor LibraryStore {
     private typealias TrackRecord = LibrarySchema.TrackRecord
     private typealias CatalogRecord = CatalogLibrarySchema.CatalogRecord
@@ -125,8 +131,9 @@ public actor LibraryStore {
 
     public func snapshot() throws -> LibrarySnapshot {
         let tracks = try tracks()
-        return try LibrarySnapshot(
-            revision: revision, tracks: tracks, metadata: metadataByTrackID(), artworkAlbums: artworkAlbums(for: tracks)
+        let albums = try artworkAlbums(for: tracks)
+        return LibrarySnapshot(
+            revision: revision, tracks: tracks, metadata: metadataByTrackID(in: albums), artworkAlbums: albums
         )
     }
 
@@ -158,6 +165,8 @@ public actor LibraryStore {
                     context.insert(ExcludedTracks(externalID: record.externalID, trackIDs: excludedIDs))
                 }
             }
+        } else if album.trackIDs == ids {
+            metadataFiles.append(albumMetadataURL(albumID: albumID))
         }
         try removeTracks(ids: ids.subtracting(otherReferences), metadataFiles: metadataFiles, in: context)
     }
@@ -257,37 +266,59 @@ public actor LibraryStore {
     }
 
     public func importCatalogArchive(
-        _ url: URL, id: String, title: String, metadata: AlbumMetadata? = nil, profile: ArchiveProfile? = nil
-    ) throws -> ImportReport {
-        let report = try importArchive(url, collection: Self.displayName(title), catalogID: id, profile: profile)
+        _ url: URL, id: String, title: String, metadata: AlbumMetadata? = nil, profile: ArchiveProfile? = nil,
+        normalize: NormalizeTrackTitles? = nil
+    ) async throws -> ImportReport {
+        let policies = try ImportPolicies.load()
+        let staged = try stageFile(url, limit: Self.archiveLimit(policies, profile: profile))
+        defer { clearStagedFile(staged) }
+
+        let archive = try prepareArchive(
+            staged, collection: Self.displayName(title), policies: policies, profile: profile, readPlaylists: normalize != nil
+        )
+        let tracks = archive.candidates.map(\.track)
+        var names: [String: String] = [:]
+        var normalizationFailed = false
+        if let normalize {
+            do {
+                let embeddedIDs = Set(archive.candidates.filter(\.hasEmbeddedTitle).map(\.track.id))
+                names = try await normalize(.init(tracks: tracks, embeddedTitleTrackIDs: embeddedIDs, playlists: archive.playlists))
+                try Task.checkCancellation()
+                normalizationFailed = names.isEmpty
+            } catch {
+                try Task.checkCancellation()
+                normalizationFailed = true
+            }
+        }
+
+        let report = try commit(archive.candidates, issues: archive.issues, catalogID: id)
+        var issues = report.issues
         if let metadata {
             do {
-                let folder = root.appending(path: "AlbumMetadata", directoryHint: .isDirectory)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let key = Self.digest(id)
-                try JSONEncoder().encode(metadata).write(to: folder.appending(path: key + ".json"), options: .atomic)
+                try saveAlbumMetadata(metadata, titles: names, trackIDs: Set(tracks.map(\.id)), albumID: Self.digest(id))
             } catch {
-                let issues = report.issues + ["Não foi possível salvar os metadados do álbum."]
-                let context = try? makeContext()
-                if let context, let record = try? catalogRecord(id, in: context) {
+                issues.append("Não foi possível salvar os metadados do álbum.")
+                if let context = try? makeContext(), let record = try? catalogRecord(id, in: context) {
                     record.issues = issues
                     try? context.save()
                 }
-                return ImportReport(added: report.added, duplicates: report.duplicates, issues: issues)
+                normalizationFailed = normalizationFailed || !names.isEmpty
             }
         }
-        return report
+        return ImportReport(added: report.added, duplicates: report.duplicates, issues: issues,
+                            titleNormalizationFailed: normalizationFailed)
     }
 
     public func metadataByTrackID() throws -> [String: AlbumMetadata] {
-        let context = try makeContext()
+        try metadataByTrackID(in: artworkAlbums(for: tracks()))
+    }
+
+    private func metadataByTrackID(in albums: [LibraryArtworkAlbum]) -> [String: AlbumMetadata] {
         var result: [String: AlbumMetadata] = [:]
-        let exclusions = try exclusions(in: context)
-        let records = try context.fetch(FetchDescriptor<CatalogRecord>(sortBy: [SortDescriptor(\.externalID)]))
-        for record in records {
-            guard let metadata = albumMetadata(for: record.externalID) else { continue }
-            for id in Set(record.trackIDs).subtracting(exclusions[record.externalID]?.trackIDs ?? []) {
-                if result[id] == nil { result[id] = metadata }
+        for album in albums {
+            guard let metadata = album.metadata else { continue }
+            for id in album.trackIDs where result[id] == nil {
+                result[id] = metadata
             }
         }
         return result
@@ -310,15 +341,11 @@ public actor LibraryStore {
                 return excluded.contains(id) ? nil : tracksByID[id]
             }
             guard let track = members.first else { continue }
-            let metadata = albumMetadata(for: record.externalID)
-            albums.append(artworkAlbum(
-                id: Self.digest(record.externalID), title: metadata?.title ?? track.game,
-                metadata: metadata, tracks: members
-            ))
+            albums.append(artworkAlbum(id: Self.digest(record.externalID), title: track.game, tracks: members))
         }
         for (identity, members) in Dictionary(grouping: unassigned.values, by: Self.localArtworkIdentity) {
             guard let track = members.first else { continue }
-            albums.append(artworkAlbum(id: Self.digest(identity), title: track.game, metadata: nil, tracks: members))
+            albums.append(artworkAlbum(id: Self.digest(identity), title: track.game, tracks: members))
         }
         return albums
     }
@@ -331,21 +358,25 @@ public actor LibraryStore {
         return url
     }
 
-    private func artworkAlbum(id: String, title: String, metadata: AlbumMetadata?, tracks: [Track]) -> LibraryArtworkAlbum {
+    private func artworkAlbum(id: String, title: String, tracks: [Track]) -> LibraryArtworkAlbum {
+        let metadata = albumMetadata(albumID: id)
         let url = artwork.appending(path: id + ".jpg")
         let platform = tracks.first?.format.platform ?? PlayableFormat.spc.platform
         return LibraryArtworkAlbum(
-            id: id, title: title, alternativeTitle: metadata?.alternativeTitle,
+            id: id, title: metadata?.title ?? title, alternativeTitle: metadata?.alternativeTitle,
             releaseDate: metadata?.releaseDate, platform: metadata?.platform ?? platform,
             metadata: metadata, trackIDs: Set(tracks.map(\.id)),
             imageURL: FileManager.default.fileExists(atPath: url.path) ? url : nil
         )
     }
 
-    private func albumMetadata(for id: String) -> AlbumMetadata? {
-        let file = root.appending(path: "AlbumMetadata").appending(path: Self.digest(id) + ".json")
-        guard let data = try? Data(contentsOf: file) else { return nil }
+    private func albumMetadata(albumID: String) -> AlbumMetadata? {
+        guard let data = try? Data(contentsOf: albumMetadataURL(albumID: albumID)) else { return nil }
         return try? JSONDecoder().decode(AlbumMetadata.self, from: data)
+    }
+
+    private func albumMetadataURL(albumID: String) -> URL {
+        root.appending(path: "AlbumMetadata").appending(path: albumID + ".json")
     }
 
     private static func localArtworkIdentity(_ track: Track) -> String {
@@ -434,6 +465,7 @@ public actor LibraryStore {
     private struct Candidate {
         let track: Track
         let file: URL
+        let hasEmbeddedTitle: Bool
     }
 
     private func makeContext() throws -> ModelContext {
@@ -469,31 +501,47 @@ public actor LibraryStore {
         return context
     }
 
-    private func importArchive(
-        _ url: URL, collection: String, catalogID: String? = nil, profile: ArchiveProfile? = nil
-    ) throws -> ImportReport {
+    private struct PreparedArchive {
+        let candidates: [Candidate]
+        let issues: [String]
+        let playlists: [Data]
+    }
+
+    private static func archiveLimit(_ policies: ImportPolicies, profile: ArchiveProfile?) -> Int {
+        profile.map { policies[$0].archiveBytes } ?? max(policies.standard.archiveBytes, policies.wii.archiveBytes)
+    }
+
+    private func importArchive(_ url: URL, collection: String) throws -> ImportReport {
         let policies = try ImportPolicies.load()
-        let limit = profile.map { policies[$0].archiveBytes } ?? max(policies.standard.archiveBytes, policies.wii.archiveBytes)
-        return try withStagedFile(url, limit: limit) { staged in
-            let folder = staged.deletingLastPathComponent()
-            var candidates: [Candidate] = []
-            var trackIssues: [String] = []
-            let archiveIssues = try ZIPTracks.read(staged, policies: policies, profile: profile) { name, data in
-                let file = folder.appending(path: UUID().uuidString)
-                let tracks: [Candidate]
-                do {
-                    tracks = try prepare(data, file: file, name: name, collection: collection)
-                } catch {
-                    trackIssues.append("\(Self.displayName(name)) — \(error.localizedDescription)")
-                    return
-                }
-                try data.write(to: file)
-                candidates += tracks
-            }
-            let issues = archiveIssues + trackIssues
-            guard !candidates.isEmpty else { throw ImportError.noTracks(issues) }
-            return try commit(candidates, issues: issues, catalogID: catalogID)
+        return try withStagedFile(url, limit: Self.archiveLimit(policies, profile: nil)) { staged in
+            let archive = try prepareArchive(staged, collection: collection, policies: policies, profile: nil)
+            return try commit(archive.candidates, issues: archive.issues)
         }
+    }
+
+    private func prepareArchive(
+        _ staged: URL, collection: String, policies: ImportPolicies, profile: ArchiveProfile?, readPlaylists: Bool = false
+    ) throws -> PreparedArchive {
+        let folder = staged.deletingLastPathComponent()
+        var candidates: [Candidate] = []
+        var trackIssues: [String] = []
+        var playlists: [Data] = []
+        let acceptPlaylist: ((Data) -> Void)? = readPlaylists ? { playlists.append($0) } : nil
+        let archiveIssues = try ZIPTracks.read(staged, policies: policies, profile: profile, playlist: acceptPlaylist) { name, data in
+            let file = folder.appending(path: UUID().uuidString)
+            let tracks: [Candidate]
+            do {
+                tracks = try prepare(data, file: file, name: name, collection: collection)
+            } catch {
+                trackIssues.append("\(Self.displayName(name)) — \(error.localizedDescription)")
+                return
+            }
+            try data.write(to: file)
+            candidates += tracks
+        }
+        let issues = archiveIssues + trackIssues
+        guard !candidates.isEmpty else { throw ImportError.noTracks(issues) }
+        return PreparedArchive(candidates: candidates, issues: issues, playlists: playlists)
     }
 
     private func prepare(_ data: Data, file: URL, name: String, collection: String?) throws -> [Candidate] {
@@ -515,7 +563,7 @@ public actor LibraryStore {
             let track = Track(id: format.containsSubtracks ? digest + "-\(index)" : digest,
                 title: title, game: decoder.game ?? collection ?? "Sem jogo identificado",
                 collection: collection, sourceName: sourceName)
-            return Candidate(track: track, file: file)
+            return Candidate(track: track, file: file, hasEmbeddedTitle: decoder.title != nil)
         }
     }
 
@@ -531,7 +579,7 @@ public actor LibraryStore {
         let id = record.externalID
         if let excluded = exclusions[id] { context.delete(excluded) }
         context.delete(record)
-        return root.appending(path: "AlbumMetadata").appending(path: Self.digest(id) + ".json")
+        return albumMetadataURL(albumID: Self.digest(id))
     }
 
     private func commit(
@@ -586,6 +634,12 @@ public actor LibraryStore {
     }
 
     private func withStagedFile<T>(_ source: URL, limit: Int, body: (URL) throws -> T) throws -> T {
+        let staged = try stageFile(source, limit: limit)
+        defer { clearStagedFile(staged) }
+        return try body(staged)
+    }
+
+    private func stageFile(_ source: URL, limit: Int) throws -> URL {
         // Opening the store clears staging left by a previous process.
         if container == nil { _ = try makeContext() }
         let granted = source.startAccessingSecurityScopedResource()
@@ -594,7 +648,6 @@ public actor LibraryStore {
         let files = FileManager.default
         let folder = staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: folder) }
         let staged = folder.appending(path: "Import")
         var coordinationError: NSError?
         var copyError: Error?
@@ -605,9 +658,15 @@ public actor LibraryStore {
                 copyError = error
             }
         }
-        if let coordinationError { throw coordinationError }
-        if let copyError { throw copyError }
-        return try body(staged)
+        if let error = coordinationError ?? copyError {
+            clearStagedFile(staged)
+            throw error
+        }
+        return staged
+    }
+
+    private func clearStagedFile(_ staged: URL) {
+        try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
     }
 
     private static func copy(_ source: URL, to staged: URL, limit: Int) throws {
@@ -632,5 +691,63 @@ public actor LibraryStore {
 
     private static func displayName(_ name: String) -> String {
         String(name.components(separatedBy: .controlCharacters).joined().prefix(160))
+    }
+}
+
+extension LibraryStore {
+    public func normalizeInstalledTitles(
+        albumID: String, resolve: @Sendable (AlbumMetadata, TrackTitleInput) async throws -> [String: String]
+    ) async throws -> InstalledTitleNormalization {
+        let tracks = try tracks()
+        guard let album = try artworkAlbums(for: tracks).first(where: { $0.id == albumID }) else { return .unavailable }
+        let metadata = normalizationMetadata(for: album)
+        let members = tracks.filter { album.trackIDs.contains($0.id) }
+        var embeddedIDs: Set<String> = []
+        let resolvedMembers = members.map { track in
+            guard let title = MediaDecoder.embeddedTitle(in: mediaURL(for: track), trackIndex: track.trackIndex) else {
+                return track
+            }
+            embeddedIDs.insert(track.id)
+            return track.withTitle(title)
+        }
+        let titles = try await resolve(metadata, .init(tracks: resolvedMembers, embeddedTitleTrackIDs: embeddedIDs))
+        try Task.checkCancellation()
+
+        // Recheck membership after the network call. A deleted album or track may no longer accept titles.
+        guard !titles.isEmpty,
+              let current = try artworkAlbums(for: self.tracks()).first(where: { $0.id == albumID }) else {
+            return .unavailable
+        }
+        let latest = normalizationMetadata(for: current)
+        guard latest.title == metadata.title, latest.releaseDate == metadata.releaseDate,
+              latest.platform == metadata.platform else { return .unavailable }
+        let verified = titles.filter { current.trackIDs.contains($0.key) }
+        guard !verified.isEmpty else { return .unavailable }
+        let additions = verified.filter { latest.trackTitles?[$0.key] == nil }
+        guard !additions.isEmpty else { return .unchanged }
+        try saveAlbumMetadata(latest, titles: additions, trackIDs: current.trackIDs, albumID: albumID)
+        revision += 1
+        return .updated(additions.count)
+    }
+
+    private func normalizationMetadata(for album: LibraryArtworkAlbum) -> AlbumMetadata {
+        album.metadata ?? AlbumMetadata(
+            title: album.title, releaseDate: nil, manufacturer: nil, platform: album.platform
+        )
+    }
+
+    private func saveAlbumMetadata(
+        _ metadata: AlbumMetadata, titles: [String: String], trackIDs: Set<String>, albumID: String
+    ) throws {
+        let prior = albumMetadata(albumID: albumID)?.trackTitles ?? [:]
+        let resolved = prior.merging(titles) { _, new in new }.filter { trackIDs.contains($0.key) }
+        let updated = AlbumMetadata(
+            title: metadata.title, releaseDate: metadata.releaseDate, manufacturer: metadata.manufacturer,
+            platform: metadata.platform, alternativeTitle: metadata.alternativeTitle,
+            trackTitles: resolved.isEmpty ? nil : resolved
+        )
+        let file = albumMetadataURL(albumID: albumID)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(updated).write(to: file, options: .atomic)
     }
 }

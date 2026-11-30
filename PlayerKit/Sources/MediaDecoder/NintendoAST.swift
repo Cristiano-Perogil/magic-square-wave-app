@@ -99,7 +99,8 @@ final class NintendoAST: StereoDecoder {
     let game: String? = nil
     let trackCount = 1
     var loopEnabled = true
-    var ended: Bool { (!loopEnabled || stream.loop == nil) && position == stream.frameCount }
+    var willLoop: Bool { loopEnabled && stream.loop != nil }
+    var ended: Bool { !willLoop && position == stream.frameCount }
 
     init(data: Data) throws {
         self.data = data

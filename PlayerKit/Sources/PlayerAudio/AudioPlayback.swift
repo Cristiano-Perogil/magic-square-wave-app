@@ -5,7 +5,24 @@ import MediaDecoder
 public actor AudioPlayback {
     public enum Event: Sendable {
         case ended(TimeInterval)
+        case durationLimitReached(TimeInterval)
         case failed(String)
+    }
+
+    public enum DurationLimit: Sendable {
+        case fixed(TimeInterval)
+        case whenNotLooping(TimeInterval)
+
+        fileprivate var seconds: TimeInterval {
+            switch self {
+            case let .fixed(seconds), let .whenNotLooping(seconds): seconds
+            }
+        }
+
+        fileprivate var yieldsToLoop: Bool {
+            if case .whenNotLooping = self { return true }
+            return false
+        }
     }
 
     private static let frames = AVAudioFrameCount(2_048)
@@ -18,24 +35,26 @@ public actor AudioPlayback {
     private var sampleRate: Int?
     private var scheduledFrames = 0
     private var scheduledEnd = false
-    private var frameLimit: Int?
+    private var frameLimit: (count: Int, yieldsToLoop: Bool)?
     private var event: (@Sendable (Event) -> Void)?
     private var generation = 0
 
     public init() {}
 
     public func start(
-        file: URL, trackIndex: Int = 0, loopEnabled: Bool = true, maximumDuration: TimeInterval? = nil,
+        file: URL, trackIndex: Int = 0, loopEnabled: Bool = true, durationLimit: DurationLimit? = nil,
         event: @escaping @Sendable (Event) -> Void
     ) throws {
         stop()
         do {
             let decoder = try MediaDecoder.open(file, trackIndex: trackIndex)
             decoder.loopEnabled = loopEnabled
-            if let maximumDuration, maximumDuration.isFinite, (0...86_400).contains(maximumDuration) {
-                frameLimit = max(1, Int(maximumDuration * Double(decoder.outputSampleRate)))
-            }
             self.decoder = decoder
+            if let durationLimit, (0...86_400).contains(durationLimit.seconds) {
+                let count = max(1, Int(durationLimit.seconds * Double(decoder.outputSampleRate)))
+                frameLimit = (count, durationLimit.yieldsToLoop)
+                preserveActiveLoop()
+            }
             self.event = event
             try prepareIfNeeded(at: decoder.outputSampleRate)
             for index in buffers.indices {
@@ -53,6 +72,14 @@ public actor AudioPlayback {
         // Let a final buffer already queued for playback drain.
         guard !scheduledEnd else { return }
         decoder?.loopEnabled = enabled
+        preserveActiveLoop()
+    }
+
+    private func preserveActiveLoop() {
+        if decoder?.willLoop == true, frameLimit?.yieldsToLoop == true {
+            // Once looping, keep this occurrence free of its cue limit even if the loop is later switched off.
+            frameLimit = nil
+        }
     }
 
     public func pause() -> TimeInterval {
@@ -114,7 +141,8 @@ public actor AudioPlayback {
         guard let decoder, !scheduledEnd else { return }
         let buffer = buffers[index]
         guard let planes = buffer.floatChannelData else { throw MediaDecodeError.decodeFailed }
-        let capacity = frameLimit.map { min(Int(Self.frames), $0 - scheduledFrames) } ?? Int(Self.frames)
+        let limit = frameLimit?.count
+        let capacity = limit.map { min(Int(Self.frames), $0 - scheduledFrames) } ?? Int(Self.frames)
         let frames = try samples.withUnsafeMutableBufferPointer { samples in
             try decoder.renderFrames(into: UnsafeMutableBufferPointer(rebasing: samples.prefix(capacity * 2)))
         }
@@ -133,7 +161,7 @@ public actor AudioPlayback {
         }
         buffer.frameLength = AVAudioFrameCount(max(1, frames))
         scheduledFrames += frames
-        let ended = decoder.ended || scheduledFrames == frameLimit
+        let ended = decoder.ended || scheduledFrames == limit
         scheduledEnd = ended
         player.scheduleBuffer(buffer, completionCallbackType: ended ? .dataPlayedBack : .dataConsumed) { [weak self] _ in
             Task { await self?.bufferFinished(index, generation: generation, ended: ended) }
@@ -144,8 +172,9 @@ public actor AudioPlayback {
         guard generation == self.generation, let event else { return }
         if ended {
             let time = Double(scheduledFrames) / Double(decoder?.outputSampleRate ?? 1)
+            let completion: Event = scheduledFrames == frameLimit?.count ? .durationLimitReached(time) : .ended(time)
             stop()
-            event(.ended(time))
+            event(completion)
             return
         }
         do {

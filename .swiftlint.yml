@@ -1,3 +1,6 @@
+excluded:
+  - PlayerKit/.build
+
 # Existing large types and archive metadata are tracked as warnings; new errors
 # remain blocking while the code is gradually split into smaller components.
 type_body_length:

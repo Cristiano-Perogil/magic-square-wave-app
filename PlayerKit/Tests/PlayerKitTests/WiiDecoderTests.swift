@@ -268,7 +268,7 @@ func wiiAudioGraphChangesSampleRateAndDeliversFiniteEnd() async throws {
     try await player.start(file: loop) { _ in }
 
     let stream = AsyncStream.makeStream(of: AudioPlayback.Event.self)
-    try await player.start(file: banner) { event in
+    try await player.start(file: banner, durationLimit: .whenNotLooping(20)) { event in
         stream.continuation.yield(event)
         stream.continuation.finish()
     }
@@ -280,7 +280,7 @@ func wiiAudioGraphChangesSampleRateAndDeliversFiniteEnd() async throws {
     #expect(elapsed == 14.0 / 44_100)
 
     let loopEvents = AsyncStream.makeStream(of: AudioPlayback.Event.self)
-    try await player.start(file: loop) { event in
+    try await player.start(file: loop, durationLimit: .whenNotLooping(0.05)) { event in
         loopEvents.continuation.yield(event)
         loopEvents.continuation.finish()
     }
@@ -294,26 +294,56 @@ func wiiAudioGraphChangesSampleRateAndDeliversFiniteEnd() async throws {
 
     let timedEvents = AsyncStream.makeStream(of: AudioPlayback.Event.self)
     let limit = 2_500.0 / 32_000
-    try await player.start(file: loop, maximumDuration: limit) { event in
+    try await player.start(file: loop, durationLimit: .fixed(limit)) { event in
         timedEvents.continuation.yield(event)
         timedEvents.continuation.finish()
     }
-    guard case let .ended(timedElapsed) = await firstPlaybackEvent(in: timedEvents.stream) else {
+    guard case let .durationLimitReached(timedElapsed) = await firstPlaybackEvent(in: timedEvents.stream) else {
         await player.stop()
-        Issue.record("Expected a looping cue to stop at the playlist duration")
+        Issue.record("Expected a fixed preview limit to stop a looping track")
         return
     }
     #expect(timedElapsed == limit)
+    try await verifyPlaylistLoopAcrossFormats(player, in: root)
 }
 
-private func firstPlaybackEvent(in stream: AsyncStream<AudioPlayback.Event>) async -> AudioPlayback.Event? {
+private func verifyPlaylistLoopAcrossFormats(_ player: AudioPlayback, in root: URL) async throws {
+    for format in PlayableFormat.allCases {
+        let file = root.appending(path: "timed.\(format.rawValue)")
+        let data: Data
+        switch format {
+        case .spc, .nsf, .nsfe: data = try emulatedPlaybackFixture(for: format).data
+        case .brstm: data = wiiBRSTMSample()
+        case .bns:
+            var banner = wiiBNSSample()
+            banner[0x49] = 1 // Enable the BNS header loop at sample zero.
+            data = banner
+        case .ast: data = wiiASTSample()
+        }
+        try data.write(to: file)
+        let events = AsyncStream.makeStream(of: AudioPlayback.Event.self)
+        let limit = 0.05
+        try await player.start(file: file, durationLimit: .whenNotLooping(limit)) { event in
+            events.continuation.yield(event)
+            events.continuation.finish()
+        }
+        let prematureEnd = await firstPlaybackEvent(in: events.stream, timeout: .milliseconds(400))
+        #expect(prematureEnd == nil, "The \(format.rawValue) loop ended at the playlist cue limit")
+        #expect(await player.elapsed() > limit)
+        await player.stop()
+    }
+}
+
+private func firstPlaybackEvent(
+    in stream: AsyncStream<AudioPlayback.Event>, timeout: Duration = .seconds(5)
+) async -> AudioPlayback.Event? {
     await withTaskGroup(of: AudioPlayback.Event?.self) { group in
         group.addTask {
             var iterator = stream.makeAsyncIterator()
             return await iterator.next()
         }
         group.addTask {
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: timeout)
             return nil
         }
         let first = await group.next() ?? nil

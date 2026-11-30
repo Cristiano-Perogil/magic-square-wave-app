@@ -1,0 +1,24 @@
+[
+  {
+    "title": "Super Mario Galaxy",
+    "platform": "wii",
+    "year": "2007",
+    "url": "https://www.lumasworkshop.com/wiki/List_of_Music",
+    "kind": "streamTable",
+    "section": "Super_Mario_Galaxy"
+  },
+  {
+    "title": "New Super Mario Bros. Wii",
+    "platform": "wii",
+    "year": "2009",
+    "url": "https://raw.githubusercontent.com/volzach/WeSound/1c847a2ae4544c2c3276877383ada75525737b6e/New%20Super%20Mario%20Bros.%20Wii.txt",
+    "kind": "filenameList"
+  },
+  {
+    "title": "Super Mario World",
+    "platform": "snes",
+    "year": "1990",
+    "url": "https://snesmusic.org/v2/profile.php?profile=set&selected=2753",
+    "kind": "numberedSPCTable"
+  }
+]

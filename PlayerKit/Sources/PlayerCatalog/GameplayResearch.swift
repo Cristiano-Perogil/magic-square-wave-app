@@ -10,8 +10,12 @@ public struct GameplayPage: Sendable {
     }
 }
 
+public protocol GameplayResearching: Sendable {
+    func pages(for title: String, platform: String) async throws -> [GameplayPage]
+}
+
 /// Searches public indexes by installed game title. Only recognized guide and publisher hosts supply evidence.
-public struct GameplayResearch: Sendable {
+public struct GameplayResearch: GameplayResearching {
     private static let guideHosts: Set<String> = [
         "strategywiki.org", "en.wikipedia.org", "gamefaqs.gamespot.com", "www.ign.com",
         "speeddemosarchive.com", "tasvideos.org", "www.nintendo.com", "www.konami.com",
