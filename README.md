@@ -2,16 +2,16 @@
 
 <img src="MagicSquareWaves/Assets.xcassets/AppIcon.appiconset/MoonHeadphones.png" width="96" height="96" alt="Lua crescente verde-água usando fones de ouvido">
 
-Magic Square Waves é um player para iPhone dedicado a trilhas de videogames em formatos de música de console. O app organiza arquivos locais em uma biblioteca, reproduz SPC de Super Nintendo, NSF/NSFE de NES/Famicom e BRSTM, BNS e AST de Nintendo Wii e oferece um catálogo para localizar e baixar trilhas públicas do Zophar.
+Magic Square Waves é um player para iPhone dedicado a trilhas de videogames em formatos de música de console. O app organiza arquivos locais em uma biblioteca, reproduz SPC de Super Nintendo, NSF/NSFE de NES/Famicom, BRSTM/BNS/AST de Nintendo Wii, PSF/miniPSF de PlayStation e 2SF/mini2SF de Nintendo DS. O app oferece um catálogo para localizar e baixar trilhas públicas do Zophar.
 
 ## O que o app oferece
 
 - Biblioteca offline organizada por jogo, com as faixas agrupadas por coleção.
 - Playlists editáveis com capas da galeria e seleção por álbum, jogo ou faixa. A criação com IA está em **beta** e usa os jogos instalados, fontes textuais de gameplay e o modelo local da Apple em aparelhos compatíveis.
-- Importação de SPC e AST avulsos e de ZIP com SPC, NSF, NSFE, BRSTM, BNS ou AST pelo app Arquivos. Um ZIP íntegro com faixas inválidas importa as válidas e informa os erros.
+- Importação de SPC, AST, PSF e 2SF avulsos e de pacotes ZIP e 7z pelo app Arquivos. Faixas que referenciam bibliotecas auxiliares devem vir no mesmo pacote que elas. Um pacote íntegro com faixas inválidas importa as válidas e informa os erros.
 - Loop ativado por padrão em álbuns e playlists. Ao fim natural da faixa, o player permanece disponível. Para tocar a próxima automaticamente, ative **Configurações → Reprodução → Avançar ao fim da faixa**. Nas playlists com IA, atingir a duração programada de um momento leva ao seguinte.
 - Miniplayer com pausa, retomada e próxima faixa. A tela Agora Reproduzindo inclui faixa anterior e modo aleatório, com controles de mídia também na tela bloqueada e na Central de Controle.
-- Catálogo do Zophar com grade de consoles, busca global e busca por console com paginação. SNES, NES e Wii vêm habilitados. O detalhe do álbum permanece aberto ao trocar de aba, sem uma nova consulta ao Zophar.
+- Catálogo do Zophar com grade de consoles, busca global e busca por console com paginação. SNES, NES, Wii, PlayStation e Nintendo DS vêm habilitados. O detalhe do álbum permanece aberto ao trocar de aba, sem uma nova consulta ao Zophar.
 - Capas quadradas opcionais do SteamGridDB na biblioteca, no player e nos controles do iOS. A capa salva fica disponível offline.
 - Remoção de faixas e álbuns com confirmação e limpeza da mídia sem referências.
 
@@ -56,9 +56,9 @@ O app prioriza a busca dos álbuns recém-adicionados e tenta preencher capas qu
 
 O diretório `Super Mario World (EMU)` é reservado para uma coleção local de arquivos SPC que pode ser carregada na primeira abertura. Os SPCs dessa coleção ficam fora do repositório. Para usar uma cópia que você tenha direito de utilizar, coloque seus arquivos nessa pasta antes de compilar. Uma instalação nova sem esses arquivos inicia com a biblioteca vazia e permite importar pelo próprio app.
 
-O catálogo consulta o Zophar para metadados e downloads. A disponibilidade e os termos dos materiais publicados no catálogo são determinados pelo respectivo site.
+O catálogo consulta o Zophar para metadados e downloads em ZIP. Para coleções externas, como o 7z original de Tarzan para PlayStation, use **Biblioteca → Importar**. A disponibilidade e os termos dos materiais publicados no catálogo são determinados pelo respectivo site.
 
-Nos downloads de **SNES, NES/Famicom e Wii**, o app verifica títulos antes de adicionar o álbum. Usa os metadados internos de SPC e NSFE, os índices de playlists M3U para NSF e as referências cadastradas por edição para títulos ainda pendentes. As faixas sem correspondência mantêm seus nomes originais. [Regras e fontes da normalização](SDD_Player_VGM.md#normalização-de-nomes-de-faixas)
+Ao baixar um álbum, o app verifica os títulos antes de adicioná-lo à biblioteca. Usa os metadados internos de SPC, NSFE, PSF e 2SF, os índices de playlists M3U para NSF e as referências cadastradas por edição para títulos ainda pendentes. As faixas sem correspondência mantêm seus nomes originais. [Regras e fontes da normalização](SDD_Player_VGM.md#normalização-de-nomes-de-faixas)
 
 Em qualquer álbum da Biblioteca, abra o menu **…** e selecione **Normalizar nomes das faixas**. A consulta verifica os metadados das faixas instaladas e usa uma referência externa quando houver uma edição compatível. Os títulos confirmados são salvos sem baixar a mídia novamente.
 
@@ -75,7 +75,7 @@ O suporte a AST PCM16 foi validado com as 96 faixas AST de *Super Mario Galaxy*.
 - [Shared](MagicSquareWaves/Shared) reúne os componentes reutilizáveis, os tokens de tipografia e cor e as integrações do sistema.
 - `PlayerKit/Sources/PlayerDomain/`: modelos de domínio.
 - `PlayerKit/Sources/PlayerStorage/`: importação, validação e persistência local.
-- Seleção do motor e decodificação Wii com os pontos de loop originais em `PlayerKit/Sources/MediaDecoder/`.
+- Seleção dos motores, decodificação e tratamento de loops em `PlayerKit/Sources/MediaDecoder/`.
 - `PlayerKit/Sources/PlayerAudio/`: reprodução de áudio.
 - `PlayerKit/Sources/PlayerCatalog/`: contratos de catálogo e capas, adaptadores para Zophar e SteamGridDB e transferência de pacotes. O [SDD](SDD_Player_VGM.md#catálogo) descreve como conectar outra fonte preservando os IDs locais.
 - `PlayerKit/Tests/` e `PlayerUITests/`: testes do pacote e da interface.

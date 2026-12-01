@@ -57,7 +57,7 @@ private func decodeArtworkGames(_ json: String) throws -> [ArtworkGame] {
 }
 
 @Test func catalogEnablesOnlyConfiguredConsoles() throws {
-    #expect(try CatalogConfiguration.load() == [.snes, .nes, .wii])
+    #expect(try CatalogConfiguration.load() == [.snes, .nes, .wii, .playstation, .nintendoDS])
     let config = Data(#"{"version":1,"consoles":{"snes":false,"nes":true,"masterSystem":true}}"#.utf8)
     #expect(try CatalogConfiguration.parse(config) == [.nes, .masterSystem])
     let invalid = Data(#"{"version":1,"consoles":{"wiiU":true}}"#.utf8)
@@ -66,7 +66,7 @@ private func decodeArtworkGames(_ json: String) throws -> [ArtworkGame] {
     #expect(throws: CatalogError.self) { try CatalogConfiguration.parse(unknownRoot) }
     let empty = Data(#"{"version":1,"consoles":{}}"#.utf8)
     #expect(try CatalogConfiguration.parse(empty).isEmpty)
-    #expect(CatalogConsole.allCases.filter(\.canImport) == [.snes, .nes, .wii])
+    #expect(CatalogConsole.allCases.filter(\.canImport) == [.snes, .nes, .wii, .playstation, .nintendoDS])
 }
 
 @Test func catalogPagesUseAlbumPathsAndNextPage() throws {

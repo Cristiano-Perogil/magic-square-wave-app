@@ -1,6 +1,6 @@
 import Foundation
 
-package enum ImportError: LocalizedError {
+package enum ImportError: LocalizedError, Equatable {
     case invalidConfiguration
     case unsupportedFile
     case invalidArchive
@@ -12,9 +12,9 @@ package enum ImportError: LocalizedError {
     package var errorDescription: String? {
         switch self {
         case .invalidConfiguration: "Os limites de importação estão indisponíveis."
-        case .unsupportedFile: "Selecione uma faixa compatível ou um pacote ZIP."
-        case .invalidArchive: "Não foi possível ler o ZIP. O pacote pode estar corrompido ou protegido."
-        case .unsafeArchive: "O ZIP contém um caminho inválido, um link ou outro arquivo compactado."
+        case .unsupportedFile: "Selecione uma faixa compatível ou um pacote ZIP ou 7z."
+        case .invalidArchive: "Não foi possível ler o pacote. O arquivo pode estar corrompido, protegido ou usar compressão incompatível."
+        case .unsafeArchive: "O pacote contém um caminho inválido, um link ou outro arquivo compactado."
         case .limitExceeded: "O arquivo excede os limites de importação."
         case .incompleteRestoration: "O pacote baixado não contém todas as faixas necessárias para restaurar o álbum."
         case let .noTracks(issues):

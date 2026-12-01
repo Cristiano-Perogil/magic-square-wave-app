@@ -272,6 +272,8 @@ extension CatalogConsole {
         case .masterSystem: "sega-master-system-vgm"
         case .nintendo64: "nintendo-64-usf"
         case .wii: "nintendo-wii"
+        case .playstation: "playstation-psf"
+        case .nintendoDS: "nintendo-ds-2sf"
         }
     }
 
@@ -283,6 +285,8 @@ extension CatalogConsole {
         case .masterSystem: "7"
         case .nintendo64: "10"
         case .wii: "14"
+        case .playstation: "9"
+        case .nintendoDS: "16"
         }
     }
 }

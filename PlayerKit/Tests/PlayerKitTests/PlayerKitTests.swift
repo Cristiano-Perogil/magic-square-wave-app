@@ -447,7 +447,7 @@ func emulatedPlaybackFixture(for format: PlayableFormat) throws -> (data: Data, 
             appendChunk("NEND", payload: Data())
             data = nsfe
         }
-    case .brstm, .bns, .ast:
+    default:
         throw MediaDecodeError.invalidFile
     }
     return (data, duration)

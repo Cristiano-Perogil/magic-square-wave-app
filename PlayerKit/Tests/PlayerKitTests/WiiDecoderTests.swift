@@ -319,6 +319,7 @@ private func verifyPlaylistLoopAcrossFormats(_ player: AudioPlayback, in root: U
             banner[0x49] = 1 // Enable the BNS header loop at sample zero.
             data = banner
         case .ast: data = wiiASTSample()
+        case .psf, .minipsf, .twoSF, .mini2sf: continue // Covered with native sets in PortableSoundIntegrationTests.
         }
         try data.write(to: file)
         let events = AsyncStream.makeStream(of: AudioPlayback.Event.self)

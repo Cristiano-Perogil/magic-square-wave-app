@@ -6,6 +6,8 @@
     "megaDrive": false,
     "masterSystem": false,
     "nintendo64": false,
-    "wii": true
+    "wii": true,
+    "playstation": true,
+    "nintendoDS": true
   }
 }

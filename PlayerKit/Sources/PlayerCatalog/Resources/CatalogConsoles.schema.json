@@ -14,7 +14,9 @@
         "megaDrive": {"type": "boolean"},
         "masterSystem": {"type": "boolean"},
         "nintendo64": {"type": "boolean"},
-        "wii": {"type": "boolean"}
+        "wii": {"type": "boolean"},
+        "playstation": {"type": "boolean"},
+        "nintendoDS": {"type": "boolean"}
       }
     }
   }
