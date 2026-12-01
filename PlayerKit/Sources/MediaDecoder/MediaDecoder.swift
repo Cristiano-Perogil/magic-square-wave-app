@@ -3,12 +3,14 @@ import PlayerDomain
 import SPCDecoder
 
 public enum MediaDecodeError: LocalizedError {
-    case invalidFile, decodeFailed
+    case invalidFile, decodeFailed, missingSoundLibrary
 
     public var errorDescription: String? {
         switch self {
         case .invalidFile: "O arquivo de áudio tem formato inválido ou indisponível."
         case .decodeFailed: "Não foi possível decodificar o áudio."
+        case .missingSoundLibrary:
+            "A biblioteca de áudio da faixa está ausente. Importe a faixa e suas bibliotecas juntas em um ZIP ou 7z."
         }
     }
 }
@@ -32,23 +34,34 @@ public enum MediaDecoder {
         case .spc, .nsf, .nsfe: SPCDecoder.maximumFileSize
         case .brstm, .bns: NintendoStream.maximumFileSize
         case .ast: NintendoAST.maximumFileSize
+        case .psf, .minipsf, .twoSF, .mini2sf: PortableSoundSet.maximumSize
         }
     }
 
     public static func embeddedTitle(in file: URL, trackIndex: Int) -> String? {
-        switch PlayableFormat(rawValue: file.pathExtension.lowercased()) {
+        guard let format = PlayableFormat(rawValue: file.pathExtension.lowercased()) else { return nil }
+        if let version = format.portableSoundVersion, let data = try? read(file, as: format) {
+            return try? PortableSoundDecoder.embeddedTitle(in: data, version: version, trackIndex: trackIndex)
+        }
+        switch format {
         case .spc, .nsfe:
             return (try? open(file, trackIndex: trackIndex))?.title
-        case .nsf, .brstm, .bns, .ast, nil:
+        default:
             return nil
         }
     }
 
     public static func open(_ file: URL, trackIndex: Int = 0) throws -> any StereoDecoder {
-        guard let format = PlayableFormat(rawValue: file.pathExtension.lowercased()),
-              let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+        guard let format = PlayableFormat(rawValue: file.pathExtension.lowercased()) else {
+            throw MediaDecodeError.invalidFile
+        }
+        return try open(read(file, as: format), as: format, trackIndex: trackIndex)
+    }
+
+    private static func read(_ file: URL, as format: PlayableFormat) throws -> Data {
+        guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= maximumFileSize(for: format) else { throw MediaDecodeError.invalidFile }
-        return try open(Data(contentsOf: file, options: .alwaysMapped), as: format, trackIndex: trackIndex)
+        return try Data(contentsOf: file, options: .alwaysMapped)
     }
 
     public static func open(_ data: Data, as format: PlayableFormat, trackIndex: Int = 0) throws -> any StereoDecoder {
@@ -60,7 +73,7 @@ public enum MediaDecoder {
             case .spc: signature = Array("SNES-SPC700 Sound File Data".utf8)
             case .nsf: signature = [0x4e, 0x45, 0x53, 0x4d, 0x1a]
             case .nsfe: signature = Array("NSFE".utf8)
-            case .brstm, .bns, .ast: throw MediaDecodeError.invalidFile
+            default: throw MediaDecodeError.invalidFile
             }
             guard data.starts(with: signature) else { throw MediaDecodeError.invalidFile }
             return try SPCDecoder(data: data, trackIndex: trackIndex)
@@ -70,7 +83,15 @@ public enum MediaDecoder {
         case .ast:
             guard trackIndex == 0 else { throw MediaDecodeError.invalidFile }
             return try NintendoAST(data: data)
+        case .psf, .minipsf:
+            return try PortableSoundDecoder(data, version: 1, trackIndex: trackIndex)
+        case .twoSF, .mini2sf:
+            return try PortableSoundDecoder(data, version: 0x24, trackIndex: trackIndex)
         }
+    }
+
+    public static func open(_ set: PortableSoundSet, trackIndex: Int) throws -> any StereoDecoder {
+        try PortableSoundDecoder(set, version: set.version, trackIndex: trackIndex)
     }
 }
 

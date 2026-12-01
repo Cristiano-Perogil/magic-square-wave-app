@@ -2,7 +2,7 @@ import Foundation
 import PlayerStorage
 
 public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case snes, nes, megaDrive, masterSystem, nintendo64, wii
+    case snes, nes, megaDrive, masterSystem, nintendo64, wii, playstation, nintendoDS
 
     public var id: String { rawValue }
 
@@ -14,6 +14,8 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         case .masterSystem: "Master System"
         case .nintendo64: "Nintendo 64"
         case .wii: "Nintendo Wii"
+        case .playstation: "PlayStation"
+        case .nintendoDS: "Nintendo DS"
         }
     }
 
@@ -25,6 +27,8 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         case .masterSystem: "rectangle.split.2x1.fill"
         case .nintendo64: "cube.fill"
         case .wii: "figure.tennis"
+        case .playstation: "playstation.logo"
+        case .nintendoDS: "rectangle.on.rectangle"
         }
     }
 
@@ -35,12 +39,14 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         case .megaDrive, .masterSystem: "VGM / VGZ"
         case .nintendo64: "USF"
         case .wii: "BRSTM / BNS / AST"
+        case .playstation: "PSF / miniPSF"
+        case .nintendoDS: "2SF / mini2SF"
         }
     }
 
     public var canImport: Bool {
         switch self {
-        case .snes, .nes, .wii: true
+        case .snes, .nes, .wii, .playstation, .nintendoDS: true
         case .megaDrive, .masterSystem, .nintendo64: false
         }
     }

@@ -12,7 +12,7 @@ public struct Track: Identifiable, Hashable, Sendable {
     }
 
     public var trackIndex: Int {
-        guard format.containsSubtracks else { return 0 }
+        guard format.usesStorageIndex else { return 0 }
         return Int(id.split(separator: "-").last ?? "") ?? 0
     }
 
@@ -20,7 +20,7 @@ public struct Track: Identifiable, Hashable, Sendable {
         Track(id: id, title: title, game: game, collection: collection, sourceName: sourceName)
     }
 
-    public var storageName: String { String(id.prefix(64)) + "." + format.rawValue }
+    public var storageName: String { String(id.prefix(64)) + "." + format.storageExtension }
 
     public init(id: String, title: String, game: String, collection: String?, sourceName: String) {
         self.id = id

@@ -1,6 +1,5 @@
 import PlayerDomain
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct LibraryPage: View {
     let model: PlayerViewModel
@@ -53,11 +52,7 @@ struct LibraryPage: View {
         }
         .fileImporter(
             isPresented: $showingImporter,
-            allowedContentTypes: [
-                UTType(importedAs: "dev.magic-square-waves.spc", conformingTo: .data),
-                UTType(importedAs: "dev.magic-square-waves.ast", conformingTo: .data),
-                .zip,
-            ],
+            allowedContentTypes: LibraryImportTypes.supported,
             allowsMultipleSelection: true
         ) { result in
             Task { await library.importFiles(result) }

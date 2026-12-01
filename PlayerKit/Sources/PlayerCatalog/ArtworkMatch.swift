@@ -2,13 +2,16 @@ import Foundation
 
 public struct ArtworkMatch: Sendable {
     private enum Platform: Sendable {
-        case nes, snes, wii, other
+        case nes, snes, wii, playstation, nintendoDS, other
     }
 
     private static let platformNames: [String: Platform] = [
         "nes": .nes, "nes / famicom": .nes, "famicom": .nes, "nintendo nes": .nes,
         "nintendo entertainment system": .nes,
         "wii": .wii, "nintendo wii": .wii, "wii u": .other, "nintendo wii u": .other,
+        "playstation": .playstation, "sony playstation": .playstation, "ps1": .playstation, "psx": .playstation,
+        "playstation 2": .other, "ps2": .other, "nintendo ds": .nintendoDS, "nds": .nintendoDS,
+        "nintendo 3ds": .other, "3ds": .other,
         "snes": .snes, "super nes": .snes, "super nintendo": .snes, "super famicom": .snes,
         "super nintendo entertainment system": .snes,
         "game boy": .other, "game boy color": .other, "game boy advance": .other,

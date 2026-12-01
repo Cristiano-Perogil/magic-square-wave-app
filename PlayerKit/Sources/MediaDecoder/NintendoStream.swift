@@ -25,7 +25,7 @@ final class NintendoStream: StereoDecoder {
             switch format {
             case .brstm: try NintendoStreamHeader.brstm(bytes)
             case .bns: try NintendoStreamHeader.bns(bytes)
-            case .spc, .nsf, .nsfe, .ast: throw MediaDecodeError.invalidFile
+            default: throw MediaDecodeError.invalidFile
             }
         }
         history = header.channels.map(\.initialHistory)
