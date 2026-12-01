@@ -1903,10 +1903,13 @@ void psx_gpu_set_udata(psx_gpu_t* gpu, int index, void* udata) {
 #define GPU_SCANS_PER_VDRAW_NTSC 240
 #define GPU_SCANS_PER_FRAME_NTSC 263
 #define GPU_CYCLES_PER_SCANL_PAL 3406.0f
-#define GPU_SCANS_PER_FRAME_PAL  314
+#define GPU_SCANS_PER_VDRAW_PAL 288
+#define GPU_SCANS_PER_FRAME_PAL 314
 
-void gpu_hblank_event(psx_gpu_t* gpu) {
-    if (gpu->line < GPU_SCANS_PER_VDRAW_NTSC) {
+static void gpu_hblank_event(psx_gpu_t* gpu) {
+    const int visible_lines = gpu->pal_timing ? GPU_SCANS_PER_VDRAW_PAL : GPU_SCANS_PER_VDRAW_NTSC;
+    const int frame_lines = gpu->pal_timing ? GPU_SCANS_PER_FRAME_PAL : GPU_SCANS_PER_FRAME_NTSC;
+    if (gpu->line < visible_lines) {
         if (gpu->line & 1) {
             gpu->gpustat |= 1 << 31;
         } else {
@@ -1947,12 +1950,12 @@ void gpu_hblank_event(psx_gpu_t* gpu) {
 
     gpu->line++;
 
-    if (gpu->line == GPU_SCANS_PER_VDRAW_NTSC) {
+    if (gpu->line == visible_lines) {
         if (gpu->event_cb_table[GPU_EVENT_VBLANK])
             gpu->event_cb_table[GPU_EVENT_VBLANK](gpu);
 
         psx_ic_irq(gpu->ic, IC_VBLANK);
-    } else if (gpu->line == GPU_SCANS_PER_FRAME_NTSC) {
+    } else if (gpu->line == frame_lines) {
         if (gpu->event_cb_table[GPU_EVENT_VBLANK_END])
             gpu->event_cb_table[GPU_EVENT_VBLANK_END](gpu);
 
@@ -1961,14 +1964,16 @@ void gpu_hblank_event(psx_gpu_t* gpu) {
 }
 
 void psx_gpu_update(psx_gpu_t* gpu, int cyc) {
+    const float scanline_cycles = gpu->pal_timing ? GPU_CYCLES_PER_SCANL_PAL : GPU_CYCLES_PER_SCANL_NTSC;
+    const float video_clock = gpu->pal_timing ? PSX_GPU_CLOCK_FREQ_PAL : PSX_GPU_CLOCK_FREQ_NTSC;
     int prev_hblank = (gpu->cycles >= GPU_CYCLES_PER_HDRAW_NTSC) &&
-                      (gpu->cycles <= GPU_CYCLES_PER_SCANL_NTSC);
+                      (gpu->cycles <= scanline_cycles);
 
     // Convert CPU (~33.8 MHz) cycles to GPU (~53.7 MHz) cycles
-    gpu->cycles += (float)cyc * (PSX_GPU_CLOCK_FREQ_NTSC / PSX_CPU_FREQ);
+    gpu->cycles += (float)cyc * (video_clock / PSX_CPU_FREQ);
 
     int curr_hblank = (gpu->cycles >= GPU_CYCLES_PER_HDRAW_NTSC) &&
-                      (gpu->cycles <= GPU_CYCLES_PER_SCANL_NTSC);
+                      (gpu->cycles <= scanline_cycles);
 
     if (curr_hblank && !prev_hblank) {
         if (gpu->event_cb_table[GPU_EVENT_HBLANK])
@@ -1979,7 +1984,7 @@ void psx_gpu_update(psx_gpu_t* gpu, int cyc) {
         if (gpu->event_cb_table[GPU_EVENT_HBLANK_END])
             gpu->event_cb_table[GPU_EVENT_HBLANK_END](gpu);
 
-        gpu->cycles -= (float)GPU_CYCLES_PER_SCANL_NTSC;
+        gpu->cycles -= (float)scanline_cycles;
     }
 }
 
@@ -1992,5 +1997,6 @@ void* psx_gpu_get_display_buffer(psx_gpu_t* gpu) {
 
 void psx_gpu_destroy(psx_gpu_t* gpu) {
     free(gpu->vram);
+    free(gpu->empty);
     free(gpu);
 }

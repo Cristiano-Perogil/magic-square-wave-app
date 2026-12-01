@@ -1,6 +1,7 @@
 #ifndef GPU_H
 #define GPU_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -151,6 +152,7 @@ struct psx_gpu_t {
     uint32_t disp_y1, disp_y2;
 
     // Timing and IRQs
+    bool pal_timing;
     float cycles;
     int line;
 

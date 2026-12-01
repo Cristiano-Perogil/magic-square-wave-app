@@ -66,7 +66,7 @@ final class PortableSoundDecoder: PeakAdjustedDecoder {
     private init(file: PortableSoundFile, ordered: [PortableSoundFile], version: UInt8, trackCount: Int) throws {
         guard ordered.allSatisfy({ $0.reserved.isEmpty }) else { throw MediaDecodeError.invalidFile }
         switch version {
-        case 1: core = .playStation(try Self.playStation(ordered))
+        case 1: core = .playStation(try Self.playStation(ordered, main: file))
         case 0x24: core = .nintendoDS(try Self.nintendoDS(ordered))
         default: throw MediaDecodeError.invalidFile
         }
@@ -140,7 +140,7 @@ final class PortableSoundDecoder: PeakAdjustedDecoder {
         return frames
     }
 
-    private static func playStation(_ files: [PortableSoundFile]) throws -> OpaquePointer {
+    private static func playStation(_ files: [PortableSoundFile], main: PortableSoundFile) throws -> OpaquePointer {
         let machine = openBIOS?.withUnsafeBytes { bytes in
             msw_ps1_create(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
         }
@@ -148,6 +148,7 @@ final class PortableSoundDecoder: PeakAdjustedDecoder {
             throw MediaDecodeError.decodeFailed
         }
         do {
+            var timing = PlayStationVideoTiming.taggedTrack(main, loadOrder: files)
             var uploaded = false
             for file in files where !file.program.isEmpty {
                 let exe = try file.expandedProgram(maximum: PortableSoundSet.maximumExecutableSize)
@@ -155,9 +156,11 @@ final class PortableSoundDecoder: PeakAdjustedDecoder {
                     msw_ps1_upload(machine, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
                 }
                 guard accepted else { throw MediaDecodeError.invalidFile }
+                if timing == nil { timing = PlayStationVideoTiming(executable: exe) }
                 uploaded = true
             }
             guard uploaded else { throw MediaDecodeError.invalidFile }
+            msw_ps1_set_pal_timing(machine, timing == .pal)
             return machine
         } catch {
             msw_ps1_destroy(machine)

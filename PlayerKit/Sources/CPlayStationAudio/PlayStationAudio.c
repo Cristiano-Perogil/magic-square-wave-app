@@ -105,6 +105,15 @@ bool msw_ps1_upload(MSWPlayStationAudio *audio, const uint8_t *exe, size_t size)
     return true;
 }
 
+void msw_ps1_set_pal_timing(MSWPlayStationAudio *audio, bool enabled) {
+    psx_gpu_t *gpu = audio->machine->gpu;
+    if (gpu->pal_timing == enabled)
+        return;
+    gpu->pal_timing = enabled;
+    gpu->line = 0;
+    gpu->cycles = 0;
+}
+
 void msw_ps1_render(MSWPlayStationAudio *audio, int16_t *samples, size_t frames) {
     psx_t *machine = audio->machine;
     for (size_t frame = 0; frame < frames; ++frame) {
