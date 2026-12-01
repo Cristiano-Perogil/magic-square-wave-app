@@ -4,8 +4,13 @@ import SwiftUI
 struct CatalogAlbumView: View {
     let sourceName: String
     let model: CatalogAlbumModel
+    let albumID: String?
+    let openAlbum: (String) -> Void
+    @State private var confirmingRestoration = false
+    @State private var dismissedRestorationError = false
 
     private var game: CatalogGame { model.game }
+    private var restorationError: String? { model.restorationError }
 
     var body: some View {
         let request = model.request
@@ -25,15 +30,21 @@ struct CatalogAlbumView: View {
                         Text("\(game.console.name) · \(game.console.format)")
                             .foregroundStyle(AppColor.secondaryText)
                             .accessibilityIdentifier("catalog-album-subtitle")
-                        if model.canStartDownload {
+                        if let albumID {
+                            installedActions(albumID)
+                                .padding(.top, 8)
+                        } else if model.canStartDownload {
                             downloadButton
+                                .padding(.top, 8)
                         }
                     }
                 }
                 if let explanation = model.downloadExplanation {
                     Text(explanation).font(AppFont.footnote).foregroundStyle(AppColor.secondaryText)
                 }
-                CatalogTransferStatus(state: state)
+                if restorationError == nil {
+                    CatalogTransferStatus(state: state)
+                }
                 if !issues.isEmpty {
                     NavigationLink(value: CatalogRoute.importIssues) {
                         Label(
@@ -74,9 +85,45 @@ struct CatalogAlbumView: View {
                 LoadingIndicator("Carregando álbum")
             }
         }
-        .navigationTitle(game.title)
+        .navigationTitle("Detalhes do jogo")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: request) { await model.load(request) }
+        .alert("Restaurar faixas?", isPresented: $confirmingRestoration) {
+            Button("Cancelar", role: .cancel) {}
+            Button("Restaurar") {
+                dismissedRestorationError = false
+                model.startDownload()
+            }
+        } message: {
+            Text("Há faixas deste jogo a serem restauradas. Deseja baixá-las novamente?")
+        }
+        .alert("Não foi possível restaurar as faixas", isPresented: Binding(
+            get: { restorationError != nil && !dismissedRestorationError },
+            set: { if !$0 { dismissedRestorationError = true } }
+        ), presenting: restorationError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
+    }
+
+    private func installedActions(_ albumID: String) -> some View {
+        HStack(spacing: 12) {
+            Button("Abrir") { openAlbum(albumID) }
+                .buttonStyle(PrimaryActionButtonStyle(compact: true))
+                .accessibilityIdentifier("catalog-open-library-album")
+            if model.needsRestoration {
+                Button {
+                    confirmingRestoration = true
+                } label: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .buttonStyle(PrimaryActionButtonStyle(compact: true, circular: true))
+                .disabled(!model.canStartDownload)
+                .accessibilityLabel("A pendências sobre este jogo")
+                .accessibilityIdentifier("catalog-download-available-tracks")
+            }
+        }
     }
 
     private func metadata(_ album: CatalogAlbum) -> some View {

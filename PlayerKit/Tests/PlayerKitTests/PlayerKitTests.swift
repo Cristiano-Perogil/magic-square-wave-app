@@ -334,7 +334,15 @@ private func zip(_ entries: [(String, Data)], compression: UInt32 = 6) throws ->
         #expect(partial.artworkAlbums.first { $0.id == firstAlbum.id }?.trackIDs == [unique.id])
         #expect(partial.artworkAlbums.first { $0.id == secondAlbum.id }?.trackIDs == [shared.id])
         #expect(try await reopened.catalogAlbums() == [secondID: []])
+        #expect(try await reopened.catalogStatus().restorableAlbums == [firstID])
         #expect(FileManager.default.fileExists(atPath: sharedURL.path))
+
+        let incomplete = try write(zip([(logo, fixture(logo))]), named: "Incomplete.zip", to: root)
+        await #expect(throws: ImportError.self) {
+            try await reopened.importCatalogArchive(incomplete, id: firstID, title: "Game", metadata: firstMetadata)
+        }
+        #expect(try await reopened.snapshot().artworkAlbums == partial.artworkAlbums)
+        #expect(try await reopened.catalogAlbums() == [secondID: []])
 
         let redownload = try await reopened.importCatalogArchive(first, id: firstID, title: "Game", metadata: firstMetadata)
         #expect(redownload.duplicates == 2)
@@ -556,6 +564,103 @@ func emulatedPlaybackFixture(for format: PlayableFormat) throws -> (data: Data, 
         #expect(try await reopened.tracks().isEmpty)
         #expect(try await reopened.trackRelationships(for: local.id).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: imageURL.path))
+    }
+}
+
+@Test @MainActor func catalogRestorationRemainsPendingUntilTheMissingTrackIsRestored() async throws {
+    try await withLibrary { root, store in
+        let banner = ("Banner.bns", wiiBNSSample())
+        let fullArchive = try zip([banner, ("Theme.ast", wiiASTSample())])
+        let initialArchive = try write(fullArchive, named: "Original.zip", to: root)
+        let provider = FixtureCatalogProvider(name: "Fixture", id: "test:/restoration")
+        _ = try await store.importCatalogArchive(initialArchive, id: provider.id, title: "Fixture", profile: .wii)
+        let snapshot = try await store.snapshot()
+        let album = try #require(snapshot.artworkAlbums.first)
+        let theme = try #require(snapshot.tracks.first { $0.format == .ast })
+        try await store.remove(albumID: album.id, trackID: theme.id)
+
+        let transfer = FixtureRestorationTransfer(archives: [try zip([banner]), fullArchive])
+        let client = CatalogClient(library: store, provider: provider, transfer: transfer)
+        let page = try await client.page(console: .wii, query: "", number: 1)
+        let detail = CatalogAlbumModel(catalog: client, game: try #require(page.games.first))
+        await client.refreshLibraryStatus()
+        await detail.load(detail.request)
+
+        for willSucceed in [false, true] {
+            #expect(detail.canStartDownload)
+            detail.startDownload()
+            #expect(detail.downloadState.isActive)
+            #expect(detail.needsRestoration)
+            #expect(!detail.canStartDownload)
+            let deadline = ContinuousClock.now + .seconds(5)
+            while detail.downloadState.isActive, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(detail.needsRestoration == !willSucceed)
+            let expectedError = willSucceed ? nil : ImportError.incompleteRestoration.localizedDescription
+            #expect(detail.restorationError == expectedError)
+        }
+        #expect(detail.downloadState == .available(issues: []))
+        #expect(try await store.snapshot().artworkAlbums.first?.trackIDs == album.trackIDs)
+    }
+}
+
+@Test func restorationAcceptsAnUnambiguousRepublishedTrackAndRetainsItsReferences() async throws {
+    try await withLibrary { root, store in
+        let original = try fixture(overworld)
+        let first = try write(zip([(overworld, original), (logo, fixture(logo))]), named: "Original.zip", to: root)
+        let catalogID = "test:/republished"
+        _ = try await store.importCatalogArchive(first, id: catalogID, title: "Fixture")
+        let snapshot = try await store.snapshot()
+        let album = try #require(snapshot.artworkAlbums.first)
+        let track = try #require(snapshot.tracks.first { $0.sourceName == overworld })
+        try await store.saveTrackRelationship(albumID: album.id, key: "intro", trackID: track.id)
+        try await store.remove(albumID: album.id, trackID: track.id)
+
+        var republished = original
+        republished[0x2e] = UInt8(ascii: "R")
+        let newArchive = try write(zip([(overworld.uppercased(), republished)]), named: "Republished.zip", to: root)
+        let reopened = LibraryStore(root: root.appending(path: "Library"))
+        #expect(try await reopened.catalogStatus().restorableAlbums == [catalogID])
+        var alternate = original
+        alternate[0x2e] = UInt8(ascii: "A")
+        let ambiguous = try zip([("a/" + overworld, republished), ("b/" + overworld, alternate)])
+        let ambiguousArchive = try write(ambiguous, named: "Ambiguous.zip", to: root)
+        await #expect(throws: ImportError.self) {
+            try await reopened.importCatalogArchive(ambiguousArchive, id: catalogID, title: "Fixture")
+        }
+        #expect(try await reopened.catalogStatus().restorableAlbums == [catalogID])
+        #expect(try await reopened.snapshot().tracks.map(\.sourceName) == [logo])
+        _ = try await reopened.importCatalogArchive(newArchive, id: catalogID, title: "Fixture")
+
+        let restoredStore = LibraryStore(root: root.appending(path: "Library"))
+        let restored = try await restoredStore.snapshot()
+        let updated = try #require(restored.artworkAlbums.first)
+        let newTrack = try #require(restored.tracks.first { $0.sourceName == overworld.uppercased() })
+        #expect(newTrack.id != track.id)
+        #expect(updated.id == album.id)
+        #expect(updated.trackIDs == album.trackIDs.subtracting([track.id]).union([newTrack.id]))
+        #expect(updated.trackAliases == [track.id: newTrack.id])
+        #expect(try await restoredStore.trackRelationships(for: album.id) == ["intro": newTrack.id])
+        #expect(try await restoredStore.catalogStatus().restorableAlbums.isEmpty)
+    }
+}
+
+private actor FixtureRestorationTransfer: CatalogArchiveTransfer {
+    var archives: [Data]
+
+    init(archives: [Data]) { self.archives = archives }
+
+    func download(
+        _ url: URL, destination: CatalogDestination, limit: Int, resumeData: Data?, resourceTimeout: TimeInterval,
+        onProgress: @escaping @Sendable (Int64, Int64?) -> Void
+    ) async throws -> URL {
+        let archive = try #require(archives.first)
+        archives.removeFirst()
+        return try await FixtureCatalogTransfer(archive: archive).download(
+            url, destination: destination, limit: limit, resumeData: resumeData,
+            resourceTimeout: resourceTimeout, onProgress: onProgress
+        )
     }
 }
 

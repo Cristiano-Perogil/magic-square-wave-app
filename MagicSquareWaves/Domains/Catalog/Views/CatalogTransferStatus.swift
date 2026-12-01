@@ -20,9 +20,8 @@ struct CatalogTransferStatus: View {
             LoadingIndicator("Validando e importando faixas")
         case .normalizingTitles:
             LoadingIndicator("Normalizando nomes das faixas")
-        case let .available(issues):
-            Label(issues.isEmpty ? "Disponível offline" : "Disponível offline com avisos", systemImage: "checkmark.circle")
-                .foregroundStyle(AppColor.accent)
+        case .available:
+            EmptyView()
         case let .interrupted(message, _, _):
             Label(message, systemImage: "exclamationmark.circle")
                 .foregroundStyle(AppColor.secondaryText)

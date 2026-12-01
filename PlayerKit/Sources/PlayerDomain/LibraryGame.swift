@@ -6,12 +6,17 @@ public struct LibraryGame: Identifiable, Equatable, Sendable {
     public let platform: String
     public let tracks: [Track]
     public let metadata: AlbumMetadata?
+    public let trackAliases: [String: String]
 
-    public init(id: String, name: String, platform: String, tracks: [Track], metadata: AlbumMetadata?) {
+    public init(
+        id: String, name: String, platform: String, tracks: [Track], metadata: AlbumMetadata?,
+        trackAliases: [String: String] = [:]
+    ) {
         self.id = id
         self.name = name
         self.platform = platform
         self.tracks = tracks
         self.metadata = metadata
+        self.trackAliases = trackAliases
     }
 }

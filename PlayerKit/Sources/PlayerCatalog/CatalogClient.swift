@@ -17,8 +17,7 @@ public final class CatalogClient {
     private let normalizationFailed: @MainActor (String) -> Void
     private let didImport: @MainActor () async -> Void
     private var states: [String: CatalogDownloadState] = [:]
-    private var installed: [String: [String]] = [:]
-    @ObservationIgnored private var installedRevision = -1
+    private var libraryStatus = CatalogLibraryStatus(revision: -1, albums: [:])
     @ObservationIgnored private var pendingResume: (id: String, archive: URL, data: Data)?
     @ObservationIgnored private var activeToken: UUID?
 
@@ -89,15 +88,14 @@ public final class CatalogClient {
     }
 
     func applyLibraryStatus(_ snapshot: CatalogLibraryStatus) {
-        guard snapshot.revision >= installedRevision else { return }
-        installedRevision = snapshot.revision
-        installed = snapshot.albums
+        guard snapshot.revision >= libraryStatus.revision else { return }
+        libraryStatus = snapshot
     }
 
     public func state(for game: CatalogGame) -> CatalogDownloadState {
         if let state = states[game.id], state.isActive { return state }
-        if let issues = installed[game.libraryKey] {
-            if game.console == .wii, Self.containsLegacyASTIssue(issues), let state = states[game.id] { return state }
+        if let issues = libraryStatus.albums[game.libraryKey] {
+            if availability(for: game) == .needsRestoration, let state = states[game.id] { return state }
             return .available(issues: issues)
         }
         return states[game.id] ?? .ready
@@ -118,17 +116,14 @@ public final class CatalogClient {
         guard activeDownload == nil, consoles.contains(album.game.console), album.canDownload else { return false }
         return switch state(for: album.game) {
         case .ready, .interrupted: true
-        case let .available(issues): album.game.console == .wii && Self.containsLegacyASTIssue(issues)
+        case .available: availability(for: album.game) == .needsRestoration
         case .downloading, .importing, .normalizingTitles: false
         }
     }
 
-    private static func containsLegacyASTIssue(_ issues: [String]) -> Bool {
-        // Older library records stored the skipped AST entry only as a diagnostic string.
-        let suffix = " — formato ainda indisponível."
-        return issues.contains { issue in
-            issue.hasSuffix(suffix) && issue.dropLast(suffix.count).lowercased().hasSuffix(".ast")
-        }
+    func availability(for game: CatalogGame) -> CatalogAlbumAvailability {
+        if libraryStatus.restorableAlbums.contains(game.libraryKey) { return .needsRestoration }
+        return libraryStatus.albums[game.libraryKey] == nil ? .absent : .complete
     }
 
     private func begin(_ album: CatalogAlbum, resumeData: Data?) {
@@ -171,12 +166,12 @@ public final class CatalogClient {
             }
             states[game.id] = .interrupted(
                 message: interruption.underlying.localizedDescription, canResume: interruption.resumeData != nil,
-                issues: installed[game.libraryKey] ?? []
+                issues: libraryStatus.albums[game.libraryKey] ?? []
             )
         } catch CatalogError.http(let status) {
             states[game.id] = .interrupted(
                 message: "\(sourceName) respondeu com erro HTTP \(status).", canResume: false,
-                issues: installed[game.libraryKey] ?? []
+                issues: libraryStatus.albums[game.libraryKey] ?? []
             )
         } catch ImportError.noTracks(let issues) {
             states[game.id] = .interrupted(
@@ -184,7 +179,7 @@ public final class CatalogClient {
             )
         } catch {
             states[game.id] = .interrupted(
-                message: error.localizedDescription, canResume: false, issues: installed[game.libraryKey] ?? []
+                message: error.localizedDescription, canResume: false, issues: libraryStatus.albums[game.libraryKey] ?? []
             )
         }
         activeToken = nil

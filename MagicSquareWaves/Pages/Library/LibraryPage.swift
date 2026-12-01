@@ -5,12 +5,12 @@ import UniformTypeIdentifiers
 struct LibraryPage: View {
     let model: PlayerViewModel
     let library: LibraryViewModel
-    @State private var libraryPath: [String] = []
+    @Bindable var navigation: AppNavigation
     @State private var showingImporter = false
     @State private var pendingRemoval: LibraryViewModel.Removal?
 
     var body: some View {
-        NavigationStack(path: $libraryPath) {
+        NavigationStack(path: $navigation.libraryPath) {
             Group {
                 if library.isLoading {
                     LoadingIndicator("Carregando biblioteca")
@@ -80,8 +80,8 @@ struct LibraryPage: View {
         }
         .onChange(of: library.games) { _, games in
             let existing = Set(games.map(\.id))
-            if libraryPath.contains(where: { !existing.contains($0) }) {
-                libraryPath.removeAll()
+            if navigation.libraryPath.contains(where: { !existing.contains($0) }) {
+                navigation.libraryPath.removeAll()
             }
         }
     }

@@ -9,21 +9,23 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var focusMiniPlayer: Bool
     @State private var showingPlayer = false
+    @State private var navigation = AppNavigation()
 
     var body: some View {
         @Bindable var artwork = library.artwork
         @Bindable var notices = library.notices
-        TabView {
-            Tab("Biblioteca", systemImage: "square.grid.2x2") {
-                LibraryPage(model: model, library: library)
+        @Bindable var navigation = navigation
+        TabView(selection: $navigation.selection) {
+            Tab("Biblioteca", systemImage: "square.grid.2x2", value: .library) {
+                LibraryPage(model: model, library: library, navigation: navigation)
             }
-            Tab("Playlists", systemImage: "music.note.list") {
+            Tab("Playlists", systemImage: "music.note.list", value: .playlists) {
                 PlaylistsView(player: model, acceptRelationship: library.acceptRelationship, generator: generator)
             }
-            Tab("Catálogo", systemImage: "magnifyingglass") {
-                CatalogView(catalog: catalog)
+            Tab("Catálogo", systemImage: "magnifyingglass", value: .catalog) {
+                CatalogView(catalog: catalog, library: library, navigation: navigation)
             }
-            Tab("Configurações", systemImage: "gearshape") {
+            Tab("Configurações", systemImage: "gearshape", value: .settings) {
                 SettingsView(model: model)
             }
         }

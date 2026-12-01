@@ -68,15 +68,32 @@ enum AlbumLibrarySchema: VersionedSchema {
     }
 }
 
+enum RestorationLibrarySchema: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(1, 3, 0) }
+    static var models: [any PersistentModel.Type] { AlbumLibrarySchema.models + [CatalogTrackHistory.self] }
+
+    @Model
+    final class CatalogTrackHistory {
+        @Attribute(.unique) var albumID: String
+        var data: Data
+
+        init(albumID: String, data: Data) {
+            self.albumID = albumID
+            self.data = data
+        }
+    }
+}
+
 enum LibraryMigrations: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [LibrarySchema.self, CatalogLibrarySchema.self, AlbumLibrarySchema.self]
+        [LibrarySchema.self, CatalogLibrarySchema.self, AlbumLibrarySchema.self, RestorationLibrarySchema.self]
     }
 
     static var stages: [MigrationStage] {
         [
             .lightweight(fromVersion: LibrarySchema.self, toVersion: CatalogLibrarySchema.self),
             .lightweight(fromVersion: CatalogLibrarySchema.self, toVersion: AlbumLibrarySchema.self),
+            .lightweight(fromVersion: AlbumLibrarySchema.self, toVersion: RestorationLibrarySchema.self),
         ]
     }
 }
@@ -89,12 +106,20 @@ public struct LibraryArtworkAlbum: Equatable, Identifiable, Sendable {
     public let platform: String
     public let metadata: AlbumMetadata?
     public let trackIDs: Set<String>
+    public let trackAliases: [String: String]
     public let imageURL: URL?
 }
 
 public struct CatalogLibraryStatus: Sendable {
     public let revision: Int
     public let albums: [String: [String]]
+    public let restorableAlbums: Set<String>
+
+    public init(revision: Int, albums: [String: [String]], restorableAlbums: Set<String> = []) {
+        self.revision = revision
+        self.albums = albums
+        self.restorableAlbums = restorableAlbums
+    }
 }
 
 public struct LibrarySnapshot: Sendable {
@@ -112,6 +137,7 @@ public actor LibraryStore {
     private typealias TrackRecord = LibrarySchema.TrackRecord
     private typealias CatalogRecord = CatalogLibrarySchema.CatalogRecord
     private typealias ExcludedTracks = AlbumLibrarySchema.ExcludedTracks
+    private typealias CatalogTrackHistory = RestorationLibrarySchema.CatalogTrackHistory
 
     private let root: URL
     private var media: URL { root.appending(path: "Tracks", directoryHint: .isDirectory) }
@@ -140,7 +166,8 @@ public actor LibraryStore {
     public func remove(albumID: String, trackID: String? = nil) throws {
         let context = try makeContext()
         context.autosaveEnabled = false
-        let albums = try artworkAlbums(for: tracks(), in: context)
+        let tracks = try tracks()
+        let albums = try artworkAlbums(for: tracks, in: context)
         guard let album = albums.first(where: { $0.id == albumID }) else { return }
         let ids = trackID.map { album.trackIDs.intersection([$0]) } ?? album.trackIDs
         guard !ids.isEmpty else { return }
@@ -154,8 +181,9 @@ public actor LibraryStore {
             .first(where: { Self.digest($0.externalID) == albumID }) {
             let exclusions = try exclusions(in: context)
             if album.trackIDs == ids {
-                metadataFiles.append(delete(record, exclusions: exclusions, in: context))
+                metadataFiles.append(try delete(record, exclusions: exclusions, in: context))
             } else {
+                try rememberCatalogTracks(tracks.filter { album.trackIDs.contains($0.id) }, albumID: albumID, in: context)
                 // Keep the archive's expected membership so the catalog can restore a partial album.
                 let excluded = exclusions[record.externalID]
                 let excludedIDs = Set(excluded?.trackIDs ?? []).union(ids).sorted()
@@ -202,7 +230,7 @@ public actor LibraryStore {
             for record in try context.fetch(FetchDescriptor<CatalogRecord>()) {
                 let albumIDs = Set(record.trackIDs).subtracting(exclusions[record.externalID]?.trackIDs ?? [])
                 if !albumIDs.isDisjoint(with: ids), albumIDs.isDisjoint(with: remainingTrackIDs) {
-                    metadataFiles.append(delete(record, exclusions: exclusions, in: context))
+                    metadataFiles.append(try delete(record, exclusions: exclusions, in: context))
                 }
             }
             try context.save()
@@ -246,7 +274,9 @@ public actor LibraryStore {
     public func trackRelationships(for albumID: String) throws -> [String: String] {
         let url = relationshipURL(for: albumID)
         guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
-        return try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+        let relationships = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+        let aliases = try trackHistory(for: albumID, in: makeContext()).1.aliases
+        return relationships.mapValues { aliases[$0] ?? $0 }
     }
 
     public func saveTrackRelationship(albumID: String, key: String, trackID: String) throws {
@@ -295,7 +325,8 @@ public actor LibraryStore {
         var issues = report.issues
         if let metadata {
             do {
-                try saveAlbumMetadata(metadata, titles: names, trackIDs: Set(tracks.map(\.id)), albumID: Self.digest(id))
+                let membership = try catalogRecord(id, in: makeContext())?.trackIDs ?? tracks.map(\.id)
+                try saveAlbumMetadata(metadata, titles: names, trackIDs: Set(membership), albumID: Self.digest(id))
             } catch {
                 issues.append("Não foi possível salvar os metadados do álbum.")
                 if let context = try? makeContext(), let record = try? catalogRecord(id, in: context) {
@@ -333,6 +364,8 @@ public actor LibraryStore {
         var unassigned = tracksByID
         let exclusions = try exclusions(in: context)
         let records = try context.fetch(FetchDescriptor<CatalogRecord>(sortBy: [SortDescriptor(\.externalID)]))
+        let histories = try context.fetch(FetchDescriptor<CatalogTrackHistory>())
+        let aliases = Dictionary(uniqueKeysWithValues: histories.map { ($0.albumID, TrackHistory.decode($0.data).aliases) })
         var albums: [LibraryArtworkAlbum] = []
         for record in records {
             let excluded = Set(exclusions[record.externalID]?.trackIDs ?? [])
@@ -341,7 +374,8 @@ public actor LibraryStore {
                 return excluded.contains(id) ? nil : tracksByID[id]
             }
             guard let track = members.first else { continue }
-            albums.append(artworkAlbum(id: Self.digest(record.externalID), title: track.game, tracks: members))
+            let id = Self.digest(record.externalID)
+            albums.append(artworkAlbum(id: id, title: track.game, tracks: members, aliases: aliases[id] ?? [:]))
         }
         for (identity, members) in Dictionary(grouping: unassigned.values, by: Self.localArtworkIdentity) {
             guard let track = members.first else { continue }
@@ -358,14 +392,14 @@ public actor LibraryStore {
         return url
     }
 
-    private func artworkAlbum(id: String, title: String, tracks: [Track]) -> LibraryArtworkAlbum {
+    private func artworkAlbum(id: String, title: String, tracks: [Track], aliases: [String: String] = [:]) -> LibraryArtworkAlbum {
         let metadata = albumMetadata(albumID: id)
         let url = artwork.appending(path: id + ".jpg")
         let platform = tracks.first?.format.platform ?? PlayableFormat.spc.platform
         return LibraryArtworkAlbum(
             id: id, title: metadata?.title ?? title, alternativeTitle: metadata?.alternativeTitle,
             releaseDate: metadata?.releaseDate, platform: metadata?.platform ?? platform,
-            metadata: metadata, trackIDs: Set(tracks.map(\.id)),
+            metadata: metadata, trackIDs: Set(tracks.map(\.id)), trackAliases: aliases,
             imageURL: FileManager.default.fileExists(atPath: url.path) ? url : nil
         )
     }
@@ -385,26 +419,36 @@ public actor LibraryStore {
         return "local:" + parts.map { "\($0.utf8.count):\($0)" }.joined()
     }
 
-    private static func digest(_ id: String) -> String {
+    public nonisolated static func albumID(forCatalogKey id: String) -> String {
+        digest(id)
+    }
+
+    private nonisolated static func digest(_ id: String) -> String {
         SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     public func catalogAlbums() throws -> [String: [String]] {
-        let context = try makeContext()
-        let trackRecords = try context.fetch(FetchDescriptor<TrackRecord>())
-        let recordsByID = Dictionary(uniqueKeysWithValues: trackRecords.map { ($0.digest, $0) })
-        let records = try context.fetch(FetchDescriptor<CatalogRecord>())
-        let exclusions = try exclusions(in: context)
-        return Dictionary(uniqueKeysWithValues: records.filter { record in
-            !record.trackIDs.isEmpty && exclusions[record.externalID] == nil && record.trackIDs.allSatisfy { id in
-                guard let track = recordsByID[id]?.track else { return false }
-                return FileManager.default.fileExists(atPath: mediaURL(for: track).path)
-            }
-        }.map { ($0.externalID, $0.issues) })
+        try catalogStatus().albums
     }
 
     public func catalogStatus() throws -> CatalogLibraryStatus {
-        try CatalogLibraryStatus(revision: revision, albums: catalogAlbums())
+        let context = try makeContext()
+        let present = Set(try tracks().map(\.id))
+        let records = try context.fetch(FetchDescriptor<CatalogRecord>())
+        let exclusions = try exclusions(in: context)
+        var albums: [String: [String]] = [:]
+        var restorable: Set<String> = []
+        for record in records {
+            let available = present.intersection(record.trackIDs).subtracting(exclusions[record.externalID]?.trackIDs ?? [])
+            guard !available.isEmpty else { continue }
+            if available.count == record.trackIDs.count {
+                albums[record.externalID] = record.issues
+            }
+            if available.count < record.trackIDs.count || !CatalogRestoration.legacyMissingASTNames(in: record.issues).isEmpty {
+                restorable.insert(record.externalID)
+            }
+        }
+        return CatalogLibraryStatus(revision: revision, albums: albums, restorableAlbums: restorable)
     }
 
     @discardableResult
@@ -413,11 +457,12 @@ public actor LibraryStore {
         guard try catalogRecord(id, in: context) == nil else { return false }
         let claimed = Set(try context.fetch(FetchDescriptor<CatalogRecord>()).flatMap(\.trackIDs))
         let descriptor = FetchDescriptor<TrackRecord>(predicate: #Predicate { $0.collection == collection })
-        let ids = try context.fetch(descriptor).filter {
+        let tracks = try context.fetch(descriptor).filter {
             !claimed.contains($0.digest) && FileManager.default.fileExists(atPath: mediaURL(for: $0.track).path)
-        }.map(\.digest)
-        guard !ids.isEmpty else { return false }
-        context.insert(CatalogRecord(externalID: id, trackIDs: ids, issues: []))
+        }.map(\.track)
+        guard !tracks.isEmpty else { return false }
+        try rememberCatalogTracks(tracks, albumID: Self.digest(id), in: context)
+        context.insert(CatalogRecord(externalID: id, trackIDs: tracks.map(\.id), issues: []))
         try context.save()
         revision += 1
         return true
@@ -475,7 +520,7 @@ public actor LibraryStore {
         if files.fileExists(atPath: staging.path) {
             try files.removeItem(at: staging)
         }
-        let schema = Schema(versionedSchema: AlbumLibrarySchema.self)
+        let schema = Schema(versionedSchema: RestorationLibrarySchema.self)
         let config = ModelConfiguration(schema: schema, url: root.appending(path: "Library.store"))
         let opened = try ModelContainer(for: schema, migrationPlan: LibraryMigrations.self, configurations: [config])
         let context = ModelContext(opened)
@@ -575,11 +620,13 @@ public actor LibraryStore {
         Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<ExcludedTracks>()).map { ($0.externalID, $0) })
     }
 
-    private func delete(_ record: CatalogRecord, exclusions: [String: ExcludedTracks], in context: ModelContext) -> URL {
+    private func delete(_ record: CatalogRecord, exclusions: [String: ExcludedTracks], in context: ModelContext) throws -> URL {
         let id = record.externalID
+        let albumID = Self.digest(id)
         if let excluded = exclusions[id] { context.delete(excluded) }
+        if let history = try trackHistory(for: albumID, in: context).0 { context.delete(history) }
         context.delete(record)
-        return albumMetadataURL(albumID: Self.digest(id))
+        return albumMetadataURL(albumID: albumID)
     }
 
     private func commit(
@@ -594,6 +641,9 @@ public actor LibraryStore {
         var added = 0
         var duplicates = 0
         do {
+            if let catalogID {
+                try saveCatalogMembership(catalogID, candidates: candidates, issues: issues, in: context)
+            }
             for candidate in candidates {
                 let file = mediaURL(for: candidate.track)
                 if known.insert(candidate.track.id).inserted {
@@ -609,16 +659,6 @@ public actor LibraryStore {
                     added += 1
                 } else {
                     duplicates += 1
-                }
-            }
-            if let catalogID {
-                if let excluded = try exclusions(in: context)[catalogID] { context.delete(excluded) }
-                let trackIDs = Set(candidates.map(\.track.id)).sorted()
-                if let record = try catalogRecord(catalogID, in: context) {
-                    record.trackIDs = trackIDs
-                    record.issues = issues
-                } else {
-                    context.insert(CatalogRecord(externalID: catalogID, trackIDs: trackIDs, issues: issues))
                 }
             }
             try context.save()
@@ -695,6 +735,88 @@ public actor LibraryStore {
 }
 
 extension LibraryStore {
+    private struct TrackHistory: Codable {
+        var names: [String: String] = [:]
+        var aliases: [String: String] = [:]
+
+        static func decode(_ data: Data) -> Self {
+            (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
+        }
+    }
+
+    private func trackHistory(for albumID: String, in context: ModelContext) throws -> (CatalogTrackHistory?, TrackHistory) {
+        let descriptor = FetchDescriptor<CatalogTrackHistory>(predicate: #Predicate { $0.albumID == albumID })
+        let record = try context.fetch(descriptor).first
+        return (record, record.map { TrackHistory.decode($0.data) } ?? TrackHistory())
+    }
+
+    private func saveTrackHistory(
+        _ history: TrackHistory, for albumID: String, record: CatalogTrackHistory?, in context: ModelContext
+    ) throws {
+        let data = try JSONEncoder().encode(history)
+        if let record {
+            record.data = data
+        } else {
+            context.insert(CatalogTrackHistory(albumID: albumID, data: data))
+        }
+    }
+
+    private func rememberCatalogTracks(_ tracks: [Track], albumID: String, in context: ModelContext) throws {
+        let (record, prior) = try trackHistory(for: albumID, in: context)
+        var history = prior
+        for track in tracks where history.names[track.id] == nil {
+            history.names[track.id] = track.sourceName
+        }
+        try saveTrackHistory(history, for: albumID, record: record, in: context)
+    }
+
+    private func saveCatalogMembership(
+        _ id: String, candidates: [Candidate], issues: [String], in context: ModelContext
+    ) throws {
+        let tracks = candidates.map(\.track)
+        let trackIDs = Set(tracks.map(\.id))
+        let albumID = Self.digest(id)
+        let (historyRecord, prior) = try trackHistory(for: albumID, in: context)
+        var history = prior
+        var membership = trackIDs
+        if let record = try catalogRecord(id, in: context) {
+            let expected = Set(record.trackIDs)
+            let excluded = try exclusions(in: context)[id]
+            if !trackIDs.isSuperset(of: expected) {
+                let present = Set(try self.tracks().map(\.id)).subtracting(excluded?.trackIDs ?? [])
+                let missing = expected.subtracting(trackIDs.union(present))
+                let names = try context.fetch(FetchDescriptor<TrackRecord>())
+                for item in names where expected.contains(item.digest) && history.names[item.digest] == nil {
+                    history.names[item.digest] = item.sourceName
+                }
+                let replacements = try CatalogRestoration.replacements(
+                    for: missing, expected: expected, knownNames: history.names, incoming: tracks
+                )
+                history.aliases = history.aliases.mapValues { replacements[$0] ?? $0 }
+                history.aliases.merge(replacements) { _, replacement in replacement }
+                membership.formUnion(expected.subtracting(replacements.keys))
+            } else {
+                membership.formUnion(expected)
+            }
+            let legacyNames = Set(CatalogRestoration.legacyMissingASTNames(in: record.issues))
+            if !legacyNames.isEmpty {
+                let incomingNames = Set(candidates.map {
+                    $0.track.sourceName.precomposedStringWithCanonicalMapping.lowercased()
+                })
+                guard legacyNames.isSubset(of: incomingNames) else { throw ImportError.incompleteRestoration }
+            }
+            record.trackIDs = membership.sorted()
+            record.issues = issues
+            if let excluded { context.delete(excluded) }
+        } else {
+            context.insert(CatalogRecord(externalID: id, trackIDs: trackIDs.sorted(), issues: issues))
+        }
+        for track in tracks { history.names[track.id] = track.sourceName }
+        history.names = history.names.filter { membership.contains($0.key) }
+        history.aliases = history.aliases.filter { !membership.contains($0.key) && membership.contains($0.value) }
+        try saveTrackHistory(history, for: albumID, record: historyRecord, in: context)
+    }
+
     public func normalizeInstalledTitles(
         albumID: String, resolve: @Sendable (AlbumMetadata, TrackTitleInput) async throws -> [String: String]
     ) async throws -> InstalledTitleNormalization {

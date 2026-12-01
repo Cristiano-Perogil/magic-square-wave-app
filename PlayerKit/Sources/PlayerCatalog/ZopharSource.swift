@@ -13,24 +13,112 @@ public struct ZopharSource: CatalogProvider {
     public init() {}
 
     private static let maxHTMLBytes = 2 * 1_024 * 1_024
+    private static let maxSearchLength = 100
+    private static let maxAlternateSpellings = 3
+    private static let searchPageSize = 50
+    private let searchCache = ZopharSearchCache()
     private let session = URLSession(
         configuration: CatalogNetwork.ephemeral(),
         delegate: CatalogRedirects(destination: Self.pages),
         delegateQueue: nil
     )
 
-    public func page(console: CatalogConsole?, query: String, number: Int, enabled: [CatalogConsole] = CatalogConsole.allCases) async throws -> CatalogPage {
+    public func page(
+        console: CatalogConsole?, query: String, number: Int, enabled: [CatalogConsole] = CatalogConsole.allCases
+    ) async throws -> CatalogPage {
+        let search = CatalogSearchQuery(query, maximumLength: Self.maxSearchLength)
+        if search.normalized.isEmpty {
+            return try await loadPage(console: console, query: "", number: number, enabled: enabled)
+        }
+        return try await searchPage(query: search, number: number, console: console, enabled: enabled) { spelling in
+            // The search endpoint returns the complete result set. Console indexes paginate separately.
+            try await loadPage(console: console, query: spelling, number: 1, enabled: enabled).games
+        }
+    }
+
+    private func loadPage(
+        console: CatalogConsole?, query: String, number: Int, enabled: [CatalogConsole]
+    ) async throws -> CatalogPage {
         let path = query.isEmpty ? "/music/" + (console?.sourcePath ?? "") : "/music/search"
         var address = URLComponents(url: Self.site, resolvingAgainstBaseURL: false)!
         address.path = path
         var items: [URLQueryItem] = [.init(name: "page", value: String(number))]
         if !query.isEmpty {
-            items.append(.init(name: "search", value: String(query.prefix(100))))
+            items.append(.init(name: "search", value: query))
             if let console { items.append(.init(name: "search_consoleid", value: console.searchID)) }
         }
         address.queryItems = items
         guard let url = address.url else { throw CatalogError.invalidAddress }
         return try Self.parsePage(await html(at: url), console: console, number: number, enabled: enabled)
+    }
+
+    func searchPage(
+        query: CatalogSearchQuery, number: Int, console: CatalogConsole? = nil,
+        enabled: [CatalogConsole] = CatalogConsole.allCases,
+        fetch: @escaping @Sendable (String) async throws -> [CatalogGame]
+    ) async throws -> CatalogPage {
+        guard number > 0 else { throw CatalogError.invalidConfiguration }
+        let key = ZopharSearchCache.Key(query: query.normalized, console: console, enabled: Set(enabled))
+        let matches = try await searchCache.results(for: key) {
+            try await Self.searchGames(query: query, fetch: fetch)
+        }
+
+        let (offset, overflow) = (number - 1).multipliedReportingOverflow(by: Self.searchPageSize)
+        guard !overflow, offset < matches.count else { return CatalogPage(games: [], number: number, hasNext: false) }
+        let end = offset + min(Self.searchPageSize, matches.count - offset)
+        return CatalogPage(games: Array(matches[offset..<end]), number: number, hasNext: end < matches.count)
+    }
+
+    private static func searchGames(
+        query: CatalogSearchQuery, fetch: @escaping @Sendable (String) async throws -> [CatalogGame]
+    ) async throws -> [CatalogGame] {
+        func matches(_ game: CatalogGame) -> Bool {
+            query.matches(title: game.title) || game.alternativeTitle.map(query.matches) == true
+        }
+
+        let spellings = [query.normalized] + query.alternateSpellings(limit: maxAlternateSpellings)
+        var responses = try await searchResponses(for: spellings, fetch: fetch)
+        let native = (try? responses[0].get()) ?? []
+        let nativeHasMatch = native.contains(where: matches)
+        var verified = responses.dropFirst().flatMap { (try? $0.get()) ?? [] }.filter(matches)
+
+        if !nativeHasMatch, verified.isEmpty, responses.contains(where: { (try? $0.get()) != nil }) {
+            let fragments = query.fragments.filter { fragment in
+                !spellings.contains { $0.caseInsensitiveCompare(fragment) == .orderedSame }
+            }
+            let additional = try await searchResponses(for: fragments, fetch: fetch)
+            responses.append(contentsOf: additional)
+            verified = additional.flatMap { (try? $0.get()) ?? [] }.filter(matches)
+        }
+
+        if !nativeHasMatch, verified.isEmpty {
+            for case let .failure(error) in responses { throw error }
+        }
+
+        var seen: Set<String> = []
+        return (native + verified).filter { seen.insert($0.id).inserted }
+    }
+
+    private static func searchResponses(
+        for terms: [String], fetch: @escaping @Sendable (String) async throws -> [CatalogGame]
+    ) async throws -> [Result<[CatalogGame], any Error>] {
+        let responses = await withTaskGroup(of: (Int, Result<[CatalogGame], any Error>).self) { group in
+            for (index, term) in terms.enumerated() {
+                group.addTask {
+                    do {
+                        return (index, .success(try await fetch(term)))
+                    } catch {
+                        return (index, .failure(error))
+                    }
+                }
+            }
+
+            var ordered: [(Int, Result<[CatalogGame], any Error>)] = []
+            for await response in group { ordered.append(response) }
+            return ordered.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        try Task.checkCancellation()
+        return responses
     }
 
     public func album(for game: CatalogGame) async throws -> CatalogAlbum {
@@ -136,6 +224,42 @@ public struct ZopharSource: CatalogProvider {
             rippedBy: metadata("Ripped by"), taggedBy: metadata("Tagged by"),
             tracks: tracks, archive: archive
         )
+    }
+}
+
+private actor ZopharSearchCache {
+    struct Key: Equatable, Sendable {
+        let query: String
+        let console: CatalogConsole?
+        let enabled: Set<CatalogConsole>
+    }
+
+    private struct Entry {
+        let key: Key
+        let games: [CatalogGame]
+        let expiresAt: ContinuousClock.Instant
+    }
+
+    private let lifetime: Duration = .seconds(120)
+    private var entry: Entry?
+    private var latestLoad = UUID()
+
+    func results(
+        for key: Key, load: @Sendable () async throws -> [CatalogGame]
+    ) async throws -> [CatalogGame] {
+        try Task.checkCancellation()
+        if let entry, entry.key == key, ContinuousClock.now < entry.expiresAt { return entry.games }
+
+        entry = nil
+        let loadID = UUID()
+        latestLoad = loadID
+        let games = try await load()
+        try Task.checkCancellation()
+        // Keep the results from the most recently started search.
+        if latestLoad == loadID {
+            entry = Entry(key: key, games: games, expiresAt: ContinuousClock.now + lifetime)
+        }
+        return games
     }
 }
 
