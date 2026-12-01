@@ -31,9 +31,11 @@ struct TrackNavigationButton: View {
     let model: PlayerViewModel
     let direction: Direction
     var large = false
+    @State private var activationCount = 0
 
     var body: some View {
         Button {
+            activationCount += 1
             Task {
                 switch direction {
                 case .previous: await model.previous()
@@ -42,6 +44,7 @@ struct TrackNavigationButton: View {
             }
         } label: {
             Image(systemName: direction == .previous ? "backward.fill" : "forward.fill")
+                .symbolEffect(.bounce, value: activationCount)
                 .font(AppFont.navigationIcon(large: large))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())

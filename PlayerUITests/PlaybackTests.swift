@@ -96,6 +96,8 @@ final class PlaybackTests: XCTestCase {
         miniPlayer.tap()
         let play = app.buttons["now-playing-transport"]
         XCTAssertTrue(play.wait(for: \.label, toEqual: "Reproduzir", timeout: 12))
+        let indicator = app.descendants(matching: .any)["playback-indicator"].firstMatch
+        XCTAssertEqual(indicator.value as? String, "Concluída")
         XCTAssertTrue(app.buttons["close-now-playing"].isHittable)
 
         play.tap()
