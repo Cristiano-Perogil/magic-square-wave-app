@@ -6,6 +6,7 @@ package enum ImportError: LocalizedError {
     case invalidArchive
     case unsafeArchive
     case limitExceeded
+    case incompleteRestoration
     case noTracks([String])
 
     package var errorDescription: String? {
@@ -15,6 +16,7 @@ package enum ImportError: LocalizedError {
         case .invalidArchive: "Não foi possível ler o ZIP. O pacote pode estar corrompido ou protegido."
         case .unsafeArchive: "O ZIP contém um caminho inválido, um link ou outro arquivo compactado."
         case .limitExceeded: "O arquivo excede os limites de importação."
+        case .incompleteRestoration: "O pacote baixado não contém todas as faixas necessárias para restaurar o álbum."
         case let .noTracks(issues):
             (["Nenhuma faixa válida foi encontrada."] + issues).joined(separator: "\n")
         }

@@ -130,6 +130,11 @@ final class LibraryViewModel {
         try await library.trackRelationships(for: albumID)
     }
 
+    func albumID(forCatalogKey key: String) -> String? {
+        let id = LibraryStore.albumID(forCatalogKey: key)
+        return games.contains(where: { $0.id == id }) ? id : nil
+    }
+
     func acceptRelationship(albumID: String, key: String, trackID: String) async throws {
         try await library.saveTrackRelationship(albumID: albumID, key: key, trackID: trackID)
     }
@@ -153,7 +158,8 @@ final class LibraryViewModel {
             let titled = members.map { track in
                 album.metadata?.trackTitles?[track.id].map(track.withTitle) ?? track
             }
-            return LibraryGame(id: album.id, name: album.title, platform: album.platform, tracks: titled, metadata: album.metadata)
+            return LibraryGame(id: album.id, name: album.title, platform: album.platform, tracks: titled,
+                               metadata: album.metadata, trackAliases: album.trackAliases)
         }.sorted {
             let order = $0.name.localizedStandardCompare($1.name)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending

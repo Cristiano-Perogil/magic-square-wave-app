@@ -2,8 +2,8 @@ import PlayerCatalog
 import SwiftUI
 
 struct CatalogPageContent: View {
-    let catalog: CatalogClient
     let page: CatalogPage
+    let isInLibrary: (String) -> Bool
     let previous: () -> Void
     let next: () -> Void
 
@@ -27,8 +27,15 @@ struct CatalogPageContent: View {
                     Text(([game.console.name, game.console.format] + [game.year, game.developer].compactMap { $0 }).joined(separator: " · "))
                         .font(AppFont.secondary)
                         .foregroundStyle(AppColor.secondaryText)
-                    if case .available = catalog.state(for: game) {
-                        Label("Na biblioteca", systemImage: "checkmark.circle").font(AppFont.caption).foregroundStyle(AppColor.accent)
+                    if isInLibrary(game.libraryKey) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.circle")
+                                .accessibilityHidden(true)
+                            Text("Na biblioteca")
+                        }
+                        .font(AppFont.caption)
+                        .foregroundStyle(AppColor.accent)
+                        .padding(.top, 4)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

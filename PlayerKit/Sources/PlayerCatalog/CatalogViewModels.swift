@@ -9,6 +9,7 @@ protocol CatalogServing {
     func search(query: String, number: Int) async throws -> CatalogPage
     func album(for game: CatalogGame) async throws -> CatalogAlbum
     func state(for game: CatalogGame) -> CatalogDownloadState
+    func availability(for game: CatalogGame) -> CatalogAlbumAvailability
     func canStart(_ album: CatalogAlbum) -> Bool
     func download(_ album: CatalogAlbum)
     func resume(_ album: CatalogAlbum)
@@ -134,6 +135,15 @@ public final class CatalogAlbumModel {
     public var downloadState: CatalogDownloadState { catalog.state(for: game) }
 
     public var canStartDownload: Bool { album.map { catalog.canStart($0) } ?? false }
+
+    public var libraryAvailability: CatalogAlbumAvailability { catalog.availability(for: game) }
+
+    public var needsRestoration: Bool { libraryAvailability == .needsRestoration }
+
+    public var restorationError: String? {
+        guard needsRestoration, case let .interrupted(message, _, _) = downloadState else { return nil }
+        return message
+    }
 
     public var downloadExplanation: String? {
         if !game.console.canImport { return "Reprodução de \(game.console.format) ainda indisponível." }

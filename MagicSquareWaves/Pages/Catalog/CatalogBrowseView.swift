@@ -3,12 +3,17 @@ import SwiftUI
 
 struct CatalogBrowseView: View {
     let catalog: CatalogClient
+    let isInLibrary: (String) -> Bool
     let selectConsole: (CatalogConsole) -> Void
     @State private var model: CatalogBrowseModel
     private var console: CatalogConsole? { model.console }
 
-    init(catalog: CatalogClient, console: CatalogConsole?, selectConsole: @escaping (CatalogConsole) -> Void = { _ in }) {
+    init(
+        catalog: CatalogClient, console: CatalogConsole?, isInLibrary: @escaping (String) -> Bool,
+        selectConsole: @escaping (CatalogConsole) -> Void = { _ in }
+    ) {
         self.catalog = catalog
+        self.isInLibrary = isInLibrary
         self.selectConsole = selectConsole
         _model = State(initialValue: CatalogBrowseModel(catalog: catalog, console: console))
     }
@@ -28,7 +33,8 @@ struct CatalogBrowseView: View {
             case let .loading(isSearch):
                 LoadingIndicator(isSearch ? "Buscando jogos" : "Carregando jogos")
             case let .results(page):
-                CatalogPageContent(catalog: catalog, page: page, previous: model.previousPage, next: model.nextPage)
+                CatalogPageContent(page: page, isInLibrary: isInLibrary,
+                                   previous: model.previousPage, next: model.nextPage)
             case let .failure(message, canRetry):
                 Text(message).foregroundStyle(AppColor.secondaryText)
                 if canRetry { Button("Tentar novamente", action: model.retryLoading) }

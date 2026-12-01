@@ -289,6 +289,8 @@ private let albumHTML = """
     model.startDownload()
     #expect(service.downloads == 1)
     service.downloadState = .interrupted(message: "Offline", canResume: true)
+    #expect(model.libraryAvailability == .absent)
+    #expect(model.restorationError == nil)
     #expect(model.downloadHint == "Retoma o download interrompido.")
     model.startDownload()
     #expect(service.resumes == 1)
@@ -327,10 +329,13 @@ private let albumHTML = """
     let game = makeCatalogGame(.wii)
     let album = makeCatalogAlbum(game)
     let oldIssues = ["Song.AST — formato ainda indisponível."]
-    client.applyLibraryStatus(CatalogLibraryStatus(revision: 1, albums: [game.id: oldIssues]))
+    #expect(client.availability(for: game) == .absent)
+    client.applyLibraryStatus(CatalogLibraryStatus(revision: 1, albums: [game.id: oldIssues], restorableAlbums: [game.id]))
     #expect(client.state(for: game).issues == oldIssues)
+    #expect(client.availability(for: game) == .needsRestoration)
     #expect(client.canStart(album))
     client.applyLibraryStatus(CatalogLibraryStatus(revision: 2, albums: [game.id: []]))
+    #expect(client.availability(for: game) == .complete)
     #expect(!client.canStart(album))
 }
 
@@ -345,6 +350,7 @@ private final class CatalogStub: CatalogServing {
     var configurationError: String?
     var activeDownload: CatalogGame?
     var downloadState = CatalogDownloadState.ready
+    var libraryAvailability = CatalogAlbumAvailability.absent
     var shouldFail = false
     var canDownload = true
     var downloads = 0
@@ -377,6 +383,8 @@ private final class CatalogStub: CatalogServing {
     }
 
     func state(for game: CatalogGame) -> CatalogDownloadState { downloadState }
+
+    func availability(for game: CatalogGame) -> CatalogAlbumAvailability { libraryAvailability }
 
     func canStart(_ album: CatalogAlbum) -> Bool { canDownload }
 

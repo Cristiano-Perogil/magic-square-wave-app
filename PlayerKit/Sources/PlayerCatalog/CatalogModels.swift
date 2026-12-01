@@ -147,6 +147,10 @@ public struct CatalogAlbum: Sendable {
     }
 }
 
+public enum CatalogAlbumAvailability: Equatable, Sendable {
+    case absent, complete, needsRestoration
+}
+
 public enum CatalogDownloadState: Equatable, Sendable {
     case ready
     case downloading(bytes: Int64, expected: Int64?)
