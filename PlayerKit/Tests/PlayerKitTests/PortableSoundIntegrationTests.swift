@@ -68,6 +68,7 @@ func realPortableSoundAlbumsImportAndReopenTheirSharedMedia() async throws {
     }
 
     try await verifyOneShot(in: dsTracks, store: reopened)
+    try await verifyPlayStationHeadroom(tarzan, store: reopened)
     if ProcessInfo.processInfo.environment["MSW_PORTABLE_AUDIO_GRAPH"] == "1" {
         try await verifyPlaylistCues([tarzan, title], store: reopened)
     }
@@ -97,6 +98,32 @@ private func verifyOneShot(in tracks: [Track], store: LibraryStore) async throws
     #expect(try hasSignal(effect, within: 44_100 * 2))
     try advance(effect, upTo: 44_100 * 6)
     #expect(effect.ended)
+}
+
+private func verifyPlayStationHeadroom(_ track: Track, store: LibraryStore) async throws {
+    let file = await store.mediaURL(for: track)
+    let before = try Data(contentsOf: file)
+    let decoder = try MediaDecoder.open(file, trackIndex: track.trackIndex)
+    var rendered = 0
+    var lower = 0
+    var upper = 0
+    var samples = [Int16](repeating: 0, count: 4_096)
+    let limit = decoder.outputSampleRate * 20
+    while rendered < limit {
+        let count = try samples.withUnsafeMutableBufferPointer { try decoder.renderFrames(into: $0) }
+        guard count > 0 else { break }
+        rendered += count
+        for sample in samples.prefix(count * 2) {
+            lower = min(lower, Int(sample))
+            upper = max(upper, Int(sample))
+        }
+    }
+    #expect(rendered >= limit)
+    #expect(lower < 0 && upper > 0)
+    let peak = max(-lower, upper)
+    #expect((PlaybackPeakHeadroom.sampleCeiling - 1...PlaybackPeakHeadroom.sampleCeiling).contains(peak))
+    let unchanged = try Data(contentsOf: file) == before
+    #expect(unchanged)
 }
 
 private func verifyPlaylistCues(_ tracks: [Track], store: LibraryStore) async throws {

@@ -2,7 +2,7 @@ import CNintendoDSAudio
 import CPlayStationAudio
 import Foundation
 
-final class PortableSoundDecoder: StereoDecoder {
+final class PortableSoundDecoder: PeakAdjustedDecoder {
     private enum Core {
         case playStation(OpaquePointer)
         case nintendoDS(OpaquePointer)
@@ -27,6 +27,7 @@ final class PortableSoundDecoder: StereoDecoder {
     let title: String?
     let game: String?
     let trackCount: Int
+    var playbackHeadroom: PlaybackPeakHeadroom?
     var outputSampleRate: Int { Self.rate }
 
     var loopEnabled: Bool {
@@ -78,6 +79,7 @@ final class PortableSoundDecoder: StereoDecoder {
         fadeFrames = Self.frames(file.tags["fade"], maxSeconds: 60) ?? 0
         let gain = Double(file.tags["volume"] ?? "") ?? 1
         volume = gain.isFinite ? min(max(gain, 0), 16) : 1
+        playbackHeadroom = version == 1 ? PlaybackPeakHeadroom() : nil
     }
 
     deinit {
@@ -108,6 +110,7 @@ final class PortableSoundDecoder: StereoDecoder {
     }
 
     private func applyPlaybackLimit(to samples: UnsafeMutableBufferPointer<Int16>, frames: Int) -> Int {
+        let gainRamp = playbackHeadroom?.gain(for: samples, frames: frames, nominal: volume, sampleRate: Self.rate)
         for frame in 0..<frames {
             let index = frame * 2
             let signal = max(abs(Int(samples[index])), abs(Int(samples[index + 1])))
@@ -119,13 +122,13 @@ final class PortableSoundDecoder: StereoDecoder {
             }
 
             let position = renderedFrames + frame
+            var gain = gainRamp?.gain(at: frame) ?? volume
             if let endFrame, fadeFrames > 0, position >= endFrame - fadeFrames {
-                let gain = volume * Double(endFrame - position) / Double(fadeFrames)
+                gain = gain * Double(endFrame - position) / Double(fadeFrames)
+            }
+            if gain != 1 {
                 samples[index] = Int16(clamping: Int(Double(samples[index]) * gain))
                 samples[index + 1] = Int16(clamping: Int(Double(samples[index + 1]) * gain))
-            } else if volume != 1 {
-                samples[index] = Int16(clamping: Int(Double(samples[index]) * volume))
-                samples[index + 1] = Int16(clamping: Int(Double(samples[index + 1]) * volume))
             }
 
             let silentEnd = heardAudio && position >= earliestNaturalEnd && trailingSilence >= Self.rate * 3

@@ -280,7 +280,7 @@ final class PlayerViewModel: SystemPlaybackControlling {
             let duration = item.entry?.duration.map(AudioPlayback.DurationLimit.whenNotLooping)
             try await audio.start(file: file, trackIndex: item.track.trackIndex,
                                   loopEnabled: loopEnabled,
-                                  durationLimit: duration) { [weak self] event in
+                                  durationLimit: duration, albumID: item.albumID) { [weak self] event in
                 Task { @MainActor in self?.finished(event, token: token) }
             }
             guard playbackToken == token else { return }

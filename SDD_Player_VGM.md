@@ -258,6 +258,8 @@ A sessão usa `AVAudioSession.Category.playback` e o bundle declara `UIBackgroun
 
 `PortableSoundDecoder` implementa o mesmo contrato usado por álbuns e playlists. Quando o loop está ativado, o programa emulado controla a repetição. Quando desligado, a duração e o fade do arquivo limitam a execução. O decodificador pode sinalizar o fim de efeitos que terminam em silêncio. O avanço após o fim continua a cargo da política comum do player.
 
+Para PSF, o PSXE satura a saída PCM no intervalo assinado antes de empacotar os canais. O decodificador limita os picos a −1 dBFS antes de aplicar o fade. `AudioPlayback` reutiliza a maior atenuação aprendida durante a sessão por álbum de origem, inclusive em playlists. Quando a reprodução não informa um ID de álbum, a margem é por arquivo e índice de faixa. A margem acompanha os picos à medida que são decodificados, com transição curta quando há amostras disponíveis antes do pico. O histórico mantém até 64 entradas em memória e os arquivos originais permanecem intactos.
+
 ### Entregas futuras
 
 - **M1** prevê VGM e VGZ, busca local da Biblioteca, histórico, gerenciamento da fila e pastas de playlists. Valide interrupções de áudio e desconexão de fones em aparelho. Playlists devem guardar IDs estáveis das faixas. Remover uma entrada de playlist preserva a mídia.

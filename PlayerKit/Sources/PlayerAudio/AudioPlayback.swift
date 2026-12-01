@@ -32,6 +32,7 @@ public actor AudioPlayback {
     private var buffers: [AVAudioPCMBuffer] = []
     private var samples = [Int16](repeating: 0, count: Int(frames) * 2)
     private var decoder: (any StereoDecoder)?
+    private var headroomHistory = PlaybackHeadroomHistory()
     private var sampleRate: Int?
     private var scheduledFrames = 0
     private var scheduledEnd = false
@@ -43,11 +44,17 @@ public actor AudioPlayback {
 
     public func start(
         file: URL, trackIndex: Int = 0, loopEnabled: Bool = true, durationLimit: DurationLimit? = nil,
+        albumID: String? = nil,
         event: @escaping @Sendable (Event) -> Void
     ) throws {
         stop()
         do {
             let decoder = try MediaDecoder.open(file, trackIndex: trackIndex)
+            if let adjustable = decoder as? any PeakAdjustedDecoder, adjustable.playbackHeadroom != nil {
+                adjustable.playbackHeadroom = headroomHistory.headroom(
+                    albumID: albumID, file: file, trackIndex: trackIndex
+                )
+            }
             decoder.loopEnabled = loopEnabled
             self.decoder = decoder
             if let durationLimit, (0...86_400).contains(durationLimit.seconds) {

@@ -689,8 +689,8 @@ uint32_t psx_spu_get_sample(psx_spu_t* spu) {
     if ((spu->spucnt & 0x4000) == 0)
         return 0;
 
-    uint16_t clampl;
-    uint16_t clampr;
+    float clampl;
+    float clampr;
 
     if (spu->spucnt & 0x0080) {
         if (spu->even_cycle)
@@ -703,7 +703,10 @@ uint32_t psx_spu_get_sample(psx_spu_t* spu) {
         clampr = CLAMP(clampsr, INT16_MIN, INT16_MAX) * (float)spu->mainrvol / 32767.0f;
     }
 
-    return clampl | (((uint32_t)clampr) << 16);
+    // Saturate signed PCM before packing the two channels as bit patterns.
+    int16_t pcm_l = (int16_t)CLAMP(clampl, INT16_MIN, INT16_MAX);
+    int16_t pcm_r = (int16_t)CLAMP(clampr, INT16_MIN, INT16_MAX);
+    return (uint16_t)pcm_l | ((uint32_t)(uint16_t)pcm_r << 16);
 }
 
 int counter = 0;
