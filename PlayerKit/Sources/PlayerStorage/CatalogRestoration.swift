@@ -58,9 +58,9 @@ package enum CatalogRestoration {
     }
 
     package static func legacyMissingASTNames(in issues: [String]) -> [String] {
-        let suffix = " — formato ainda indisponível."
+        let suffixes = [" — formato ainda indisponível.", ". Formato ainda indisponível."]
         return issues.compactMap { issue in
-            guard issue.hasSuffix(suffix) else { return nil }
+            guard let suffix = suffixes.first(where: { issue.hasSuffix($0) }) else { return nil }
             let filename = String(issue.dropLast(suffix.count)).precomposedStringWithCanonicalMapping.lowercased()
             return filename.hasSuffix(".ast") ? filename : nil
         }
