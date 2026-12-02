@@ -1,6 +1,6 @@
 import Foundation
 import MediaDecoder
-import PlayerAudio
+@testable import PlayerAudio
 import PlayerDomain
 import Testing
 
@@ -264,7 +264,8 @@ func wiiAudioGraphChangesSampleRateAndDeliversFiniteEnd() async throws {
     streamData.put(blockSize + 8, at: 0x104)
     try streamData.write(to: loop)
     try wiiBNSSample().write(to: banner)
-    let player = AudioPlayback()
+    let engine = TestAudioEngine()
+    let player = AudioPlayback { engine }
     try await player.start(file: loop) { _ in }
 
     let stream = AsyncStream.makeStream(of: AudioPlayback.Event.self)
@@ -298,6 +299,8 @@ func wiiAudioGraphChangesSampleRateAndDeliversFiniteEnd() async throws {
         timedEvents.continuation.yield(event)
         timedEvents.continuation.finish()
     }
+    engine.stop()
+    try await player.resume()
     guard case let .durationLimitReached(timedElapsed) = await firstPlaybackEvent(in: timedEvents.stream) else {
         await player.stop()
         Issue.record("Expected a fixed preview limit to stop a looping track")

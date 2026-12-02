@@ -4,7 +4,8 @@ import UIKit
 
 @MainActor
 protocol SystemPlaybackControlling: AnyObject, Sendable {
-    var isPlaying: Bool { get }
+    func pausePlayback() async
+    func resumePlayback() async
     func togglePlayback() async
     func next() async
     func previous() async
@@ -15,11 +16,15 @@ enum SystemMediaControls {
     static func connect(to player: any SystemPlaybackControlling) {
         let commands = MPRemoteCommandCenter.shared()
         commands.playCommand.addTarget { [weak player] _ in
-            Task { @MainActor in if player?.isPlaying == false { await player?.togglePlayback() } }
+            Task { @MainActor in await player?.resumePlayback() }
+            return .success
+        }
+        commands.togglePlayPauseCommand.addTarget { [weak player] _ in
+            Task { @MainActor in await player?.togglePlayback() }
             return .success
         }
         commands.pauseCommand.addTarget { [weak player] _ in
-            Task { @MainActor in if player?.isPlaying == true { await player?.togglePlayback() } }
+            Task { @MainActor in await player?.pausePlayback() }
             return .success
         }
         commands.nextTrackCommand.addTarget { [weak player] _ in

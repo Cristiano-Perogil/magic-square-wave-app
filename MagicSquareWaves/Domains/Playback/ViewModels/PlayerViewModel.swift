@@ -10,6 +10,12 @@ final class PlayerViewModel: SystemPlaybackControlling {
         case idle, playing, paused, ended
     }
 
+    private enum ResumeState {
+        case idle, resuming, pauseRequested
+    }
+
+    @ObservationIgnored private var resumeState = ResumeState.idle
+
     private let library: LibraryViewModel
     private let preferences: PlaybackPreferences
     private let mediaURL: (Track) async -> URL
@@ -19,7 +25,7 @@ final class PlayerViewModel: SystemPlaybackControlling {
 
     func previewSuggestion(_ track: Track) async throws {
         guard !isChangingPlayback else { return }
-        if isPlaying { await pause() }
+        if hasPlayback { await pausePlayback() }
         guard !isChangingPlayback else { return }
         isChangingPlayback = true
         defer { isChangingPlayback = false }
@@ -40,6 +46,7 @@ final class PlayerViewModel: SystemPlaybackControlling {
     private var playbackState = PlaybackState.idle
     private var hasPlayback: Bool { playbackState != .idle }
     private var playbackToken = UUID()
+    @ObservationIgnored private var transportRevision: UInt64 = 0
     @ObservationIgnored private var isStartingPlayback = false
     @ObservationIgnored private var pendingPlaybackEvent: AudioPlayback.Event?
 
@@ -300,23 +307,45 @@ final class PlayerViewModel: SystemPlaybackControlling {
     }
 
     func togglePlayback() async {
+        guard selection != nil else { return }
+        if isPlaying || resumeState != .idle {
+            await pausePlayback()
+        } else {
+            await resumePlayback()
+        }
+    }
+
+    func resumePlayback() async {
         guard !isChangingPlayback, selection != nil else { return }
         switch playbackState {
-        case .playing:
-            await pause()
         case .idle, .ended:
             await playQueued(at: queuePosition)
-        case .paused:
+        case .paused, .playing:
             isChangingPlayback = true
-            defer { isChangingPlayback = false }
+            resumeState = .resuming
+            defer {
+                resumeState = .idle
+                isChangingPlayback = false
+            }
             let token = playbackToken
             do {
-                await stopSuggestion()
-                try await audio.resume()
+                if !isPlaying { await stopSuggestion() }
                 guard playbackToken == token else { return }
-                playbackState = .playing
-                updateNowPlaying()
+                if resumeState == .pauseRequested {
+                    await pauseEngine(token: token)
+                    return
+                }
+                let update = try await audio.resume()
+                guard playbackToken == token else { return }
+                if resumeState == .pauseRequested {
+                    await pauseEngine(token: token)
+                } else if let update {
+                    applyTransportUpdate(update)
+                }
             } catch {
+                guard playbackToken == token else { return }
+                await pauseEngine(token: token)
+                guard playbackToken == token, resumeState != .pauseRequested else { return }
                 showError("Falha na reprodução", error)
             }
         }
@@ -345,20 +374,37 @@ final class PlayerViewModel: SystemPlaybackControlling {
         if isPlaying, !isChangingPlayback, playbackToken == token { elapsed = position }
     }
 
-    private func pause() async {
+    func pausePlayback() async {
+        if resumeState != .idle {
+            resumeState = .pauseRequested
+            return
+        }
+        guard !isChangingPlayback, hasPlayback, playbackState != .ended else { return }
         isChangingPlayback = true
         defer { isChangingPlayback = false }
-        let token = playbackToken
-        let position = await audio.pause()
-        guard playbackToken == token, hasPlayback else { return }
-        elapsed = position
-        playbackState = .paused
+        await pauseEngine(token: playbackToken)
+    }
+
+    private func pauseEngine(token: UUID) async {
+        let update = await audio.pause()
+        guard playbackToken == token, let update else { return }
+        applyTransportUpdate(update)
+    }
+
+    private func applyTransportUpdate(_ update: AudioPlayback.TransportUpdate) {
+        guard update.revision > transportRevision else { return }
+        transportRevision = update.revision
+        elapsed = update.elapsed
+        playbackState = update.isPlaying ? .playing : .paused
         updateNowPlaying()
     }
 
     private func finished(_ event: AudioPlayback.Event, token: UUID) {
         guard playbackToken == token else { return }
         if isStartingPlayback {
+            if case let .transport(update) = event, let pendingPlaybackEvent {
+                guard case let .transport(pending) = pendingPlaybackEvent, update.revision > pending.revision else { return }
+            }
             pendingPlaybackEvent = event
         } else {
             applyPlaybackEvent(event)
@@ -366,13 +412,18 @@ final class PlayerViewModel: SystemPlaybackControlling {
     }
 
     private func applyPlaybackEvent(_ event: AudioPlayback.Event) {
-        playbackToken = UUID()
         switch event {
+        case let .transport(update):
+            applyTransportUpdate(update)
+            return
         case let .ended(position):
+            playbackToken = UUID()
             finishTrack(at: position, advance: advanceAfterTrack)
         case let .durationLimitReached(position):
+            playbackToken = UUID()
             finishTrack(at: position, advance: true)
         case let .failed(reason):
+            playbackToken = UUID()
             playbackState = .idle
             library.notices.show("Falha na reprodução", reason)
         }

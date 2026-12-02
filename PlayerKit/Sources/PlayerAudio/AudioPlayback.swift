@@ -4,9 +4,24 @@ import MediaDecoder
 
 public actor AudioPlayback {
     public enum Event: Sendable {
+        case transport(TransportUpdate)
         case ended(TimeInterval)
         case durationLimitReached(TimeInterval)
         case failed(String)
+    }
+
+    public struct TransportUpdate: Sendable {
+        public let revision: UInt64
+        public let isPlaying: Bool
+        public let elapsed: TimeInterval
+    }
+
+    enum SystemChange: Sendable {
+        case configuration
+        case outputConnected
+        case outputRemoved
+        case interruptionBegan
+        case interruptionEnded(shouldResume: Bool)
     }
 
     public enum DurationLimit: Sendable {
@@ -27,7 +42,8 @@ public actor AudioPlayback {
 
     private static let frames = AVAudioFrameCount(2_048)
     private static let bufferCount = 4
-    private lazy var engine = AVAudioEngine()
+    private let makeEngine: @Sendable () -> AVAudioEngine
+    private lazy var engine = makeEngine()
     private lazy var player = AVAudioPlayerNode()
     private var buffers: [AVAudioPCMBuffer] = []
     private var samples = [Int16](repeating: 0, count: Int(frames) * 2)
@@ -40,14 +56,34 @@ public actor AudioPlayback {
     private var event: (@Sendable (Event) -> Void)?
     private var generation = 0
 
-    public init() {}
+    private var pendingBuffers: [Int] = []
+    private var timelineOffset = 0
+    private var lastKnownElapsed: TimeInterval = 0
+    private var hasStartedNode = false
+    private var needsRescheduling = false
+    private var pausedEnginePosition: TimeInterval?
+    private var wantsPlayback = false
+    private var resumeAfterInterruption: Bool?
+    private var transportRevision: UInt64 = 0
+    #if os(iOS)
+    private var observation: AudioRouteObservation?
+    private var sessionID = UUID()
+    #endif
+
+    public init() {
+        makeEngine = { AVAudioEngine() }
+    }
+
+    init(makeEngine: @escaping @Sendable () -> AVAudioEngine) {
+        self.makeEngine = makeEngine
+    }
 
     public func start(
         file: URL, trackIndex: Int = 0, loopEnabled: Bool = true, durationLimit: DurationLimit? = nil,
         albumID: String? = nil,
         event: @escaping @Sendable (Event) -> Void
     ) throws {
-        stop()
+        clearTrack()
         do {
             let decoder = try MediaDecoder.open(file, trackIndex: trackIndex)
             if let adjustable = decoder as? any PeakAdjustedDecoder, adjustable.playbackHeadroom != nil {
@@ -63,12 +99,19 @@ public actor AudioPlayback {
                 preserveActiveLoop()
             }
             self.event = event
+            #if os(iOS)
+            try activateSession()
+            let id = sessionID
+            observation = AudioRouteObservation(engine: engine) { [weak self] change in
+                await self?.receiveSystemChange(change, sessionID: id)
+            }
+            #endif
             try prepareIfNeeded(at: decoder.outputSampleRate)
             for index in buffers.indices {
                 guard !scheduledEnd else { break }
                 try schedule(index, generation: generation)
             }
-            try resume()
+            try startNode()
         } catch {
             stop()
             throw error
@@ -89,31 +132,159 @@ public actor AudioPlayback {
         }
     }
 
-    public func pause() -> TimeInterval {
-        let time = elapsed()
-        player.pause()
-        return time
+    @discardableResult
+    public func pause() -> TransportUpdate? {
+        guard decoder != nil else { return nil }
+        if resumeAfterInterruption != nil { resumeAfterInterruption = false }
+        wantsPlayback = false
+        return suspendNode()
     }
 
-    public func resume() throws {
+    @discardableResult
+    public func resume() throws -> TransportUpdate? {
+        guard decoder != nil else { return nil }
+        if wantsPlayback, !needsRescheduling, engine.isRunning, player.isPlaying { return nil }
         #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback)
-        try session.setActive(true)
+        try activateSession()
         #endif
+        try startNode()
+        resumeAfterInterruption = nil
+        return makeTransportUpdate(isPlaying: true, elapsed: elapsed())
+    }
+
+    private func suspendNode() -> TransportUpdate {
+        let position = elapsed()
+        if hasStartedNode, !engine.isRunning, pausedEnginePosition == nil {
+            needsRescheduling = true
+        }
+        player.pause()
+        if engine.isRunning {
+            // Pausing the node alone leaves the hardware rendering silence.
+            pausedEnginePosition = position
+            engine.pause()
+        }
+        return makeTransportUpdate(isPlaying: false, elapsed: position)
+    }
+
+    private func makeTransportUpdate(isPlaying: Bool, elapsed: TimeInterval) -> TransportUpdate {
+        transportRevision += 1
+        return TransportUpdate(revision: transportRevision, isPlaying: isPlaying, elapsed: elapsed)
+    }
+
+    #if os(iOS)
+    private func activateSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playback { try session.setCategory(.playback) }
+        try session.setActive(true)
+    }
+
+    private func receiveSystemChange(_ change: SystemChange, sessionID id: UUID) {
+        guard id == sessionID else { return }
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        let externalOutput = !outputs.isEmpty && outputs.allSatisfy {
+            $0.portType != .builtInSpeaker && $0.portType != .builtInReceiver
+        }
+        handleSystemChange(change, externalOutput: externalOutput)
+    }
+    #endif
+
+    func handleSystemChange(_ change: SystemChange, externalOutput: Bool = false) {
+        guard decoder != nil else { return }
+        switch change {
+        case .outputRemoved:
+            if let update = pause() { event?(.transport(update)) }
+        case .interruptionBegan:
+            guard resumeAfterInterruption == nil else { return }
+            resumeAfterInterruption = wantsPlayback
+            guard wantsPlayback else { return }
+            wantsPlayback = false
+            event?(.transport(suspendNode()))
+        case let .interruptionEnded(shouldResume):
+            let shouldContinue = resumeAfterInterruption == true && shouldResume
+            resumeAfterInterruption = nil
+            if shouldContinue { recoverPlayback() }
+        case .outputConnected, .configuration:
+            if case .configuration = change, pausedEnginePosition != nil {
+                needsRescheduling = true
+            }
+            guard wantsPlayback, resumeAfterInterruption == nil,
+                  needsRescheduling || !engine.isRunning || !player.isPlaying else { return }
+            if externalOutput {
+                recoverPlayback()
+            } else if !needsRescheduling {
+                let update = suspendNode()
+                needsRescheduling = true
+                event?(.transport(update))
+            }
+        }
+    }
+
+    private func recoverPlayback() {
+        do {
+            if let update = try resume() { event?(.transport(update)) }
+        } catch {
+            // A subsequent route notification may arrive after the new output is ready.
+            event?(.transport(suspendNode()))
+        }
+    }
+
+    private func startNode() throws {
+        let graphStoppedUnexpectedly = pausedEnginePosition == nil && (!engine.isRunning || (wantsPlayback && !player.isPlaying))
+        if hasStartedNode, needsRescheduling || graphStoppedUnexpectedly {
+            // Hardware renegotiation can flush the node, including its final buffer.
+            // Replay only the pending PCM, keeping the decoder and duration budget intact.
+            generation += 1
+            player.stop()
+            timelineOffset = pendingStartFrame
+            lastKnownElapsed = Double(timelineOffset) / Double(sampleRate ?? 1)
+            for index in pendingBuffers {
+                enqueue(index, generation: generation, ended: scheduledEnd && index == pendingBuffers.last)
+            }
+        }
         if !engine.isRunning { try engine.start() }
         player.play()
+        needsRescheduling = false
+        pausedEnginePosition = nil
+        wantsPlayback = true
+        hasStartedNode = true
+    }
+
+    private var pendingStartFrame: Int {
+        max(0, scheduledFrames - pendingBuffers.reduce(0) { $0 + Int(buffers[$1].frameLength) })
     }
 
     public func elapsed() -> TimeInterval {
+        if let pausedEnginePosition { return pausedEnginePosition }
+        if hasStartedNode, !engine.isRunning { return Double(pendingStartFrame) / Double(sampleRate ?? 1) }
+        let offset = Double(timelineOffset) / Double(sampleRate ?? 1)
         guard let rendered = player.lastRenderTime,
+              rendered.isSampleTimeValid || rendered.isHostTimeValid,
               let time = player.playerTime(forNodeTime: rendered),
-              time.sampleRate > 0 else { return 0 }
-        return max(0, Double(time.sampleTime) / time.sampleRate)
+              time.isSampleTimeValid, time.sampleRate > 0 else { return lastKnownElapsed }
+        let position = offset + max(0, Double(time.sampleTime) / time.sampleRate)
+        lastKnownElapsed = max(lastKnownElapsed, position)
+        return lastKnownElapsed
     }
 
     public func stop() {
+        clearTrack()
+        if sampleRate != nil, engine.isRunning { engine.pause() }
+    }
+
+    private func clearTrack() {
         generation += 1
+        wantsPlayback = false
+        resumeAfterInterruption = nil
+        hasStartedNode = false
+        needsRescheduling = false
+        pausedEnginePosition = nil
+        timelineOffset = 0
+        lastKnownElapsed = 0
+        pendingBuffers.removeAll(keepingCapacity: true)
+        #if os(iOS)
+        observation = nil
+        sessionID = UUID()
+        #endif
         player.stop()
         decoder = nil
         event = nil
@@ -170,13 +341,20 @@ public actor AudioPlayback {
         scheduledFrames += frames
         let ended = decoder.ended || scheduledFrames == limit
         scheduledEnd = ended
-        player.scheduleBuffer(buffer, completionCallbackType: ended ? .dataPlayedBack : .dataConsumed) { [weak self] _ in
+        pendingBuffers.append(index)
+        enqueue(index, generation: generation, ended: ended)
+    }
+
+    private func enqueue(_ index: Int, generation: Int, ended: Bool) {
+        player.scheduleBuffer(buffers[index], completionCallbackType: ended ? .dataPlayedBack : .dataConsumed) { [weak self] _ in
             Task { await self?.bufferFinished(index, generation: generation, ended: ended) }
         }
     }
 
     private func bufferFinished(_ index: Int, generation: Int, ended: Bool) {
-        guard generation == self.generation, let event else { return }
+        guard generation == self.generation, !needsRescheduling,
+              engine.isRunning || pausedEnginePosition != nil, let event else { return }
+        pendingBuffers.removeAll { $0 == index }
         if ended {
             let time = Double(scheduledFrames) / Double(decoder?.outputSampleRate ?? 1)
             let completion: Event = scheduledFrames == frameLimit?.count ? .durationLimitReached(time) : .ended(time)
