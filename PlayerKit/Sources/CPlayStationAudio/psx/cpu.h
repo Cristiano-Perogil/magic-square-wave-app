@@ -106,6 +106,7 @@ struct __attribute__((__packed__)) psx_cpu_t {
     uint32_t pc, next_pc, saved_pc;
     uint32_t hi, lo;
     uint32_t load_d, load_v;
+    int immediate_loads;
     uint32_t last_cycles;
     uint32_t total_cycles;
     int branch, delay_slot, branch_taken;

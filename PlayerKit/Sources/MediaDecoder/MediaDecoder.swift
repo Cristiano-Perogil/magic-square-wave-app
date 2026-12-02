@@ -34,6 +34,8 @@ public enum MediaDecoder {
         case .spc, .nsf, .nsfe: SPCDecoder.maximumFileSize
         case .brstm, .bns: NintendoStream.maximumFileSize
         case .ast: NintendoAST.maximumFileSize
+        case .fag: PlayStationFAG.maximumFileSize
+        case .xa: PlayStationXA.maximumFileSize
         case .psf, .minipsf, .twoSF, .mini2sf: PortableSoundSet.maximumSize
         }
     }
@@ -83,6 +85,10 @@ public enum MediaDecoder {
         case .ast:
             guard trackIndex == 0 else { throw MediaDecodeError.invalidFile }
             return try NintendoAST(data: data)
+        case .fag:
+            return try PlayStationFAG(data: data, trackIndex: trackIndex)
+        case .xa:
+            return try PlayStationXA(data: data, trackIndex: trackIndex)
         case .psf, .minipsf:
             return try PortableSoundDecoder(data, version: 1, trackIndex: trackIndex)
         case .twoSF, .mini2sf:

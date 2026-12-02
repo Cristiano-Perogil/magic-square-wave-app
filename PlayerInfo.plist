@@ -60,6 +60,21 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
+			<string>dev.magic-square-waves.xa</string>
+			<key>UTTypeDescription</key>
+			<string>Áudio de PlayStation (CD-XA)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>xa</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
 			<string>dev.magic-square-waves.2sf</string>
 			<key>UTTypeDescription</key>
 			<string>Áudio de Nintendo DS (2SF)</string>
