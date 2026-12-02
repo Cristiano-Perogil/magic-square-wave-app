@@ -305,6 +305,7 @@ func wiiAudioGraphChangesSampleRateAndDeliversFiniteEnd() async throws {
     }
     #expect(timedElapsed == limit)
     try await verifyPlaylistLoopAcrossFormats(player, in: root)
+    try await verifyXAPlayback(player, in: root)
 }
 
 private func verifyPlaylistLoopAcrossFormats(_ player: AudioPlayback, in root: URL) async throws {
@@ -319,7 +320,7 @@ private func verifyPlaylistLoopAcrossFormats(_ player: AudioPlayback, in root: U
             banner[0x49] = 1 // Enable the BNS header loop at sample zero.
             data = banner
         case .ast: data = wiiASTSample()
-        case .psf, .minipsf, .twoSF, .mini2sf: continue // Covered with native sets in PortableSoundIntegrationTests.
+        case .psf, .minipsf, .twoSF, .mini2sf, .fag, .xa: continue // Covered in format-specific tests.
         }
         try data.write(to: file)
         let events = AsyncStream.makeStream(of: AudioPlayback.Event.self)
@@ -335,7 +336,7 @@ private func verifyPlaylistLoopAcrossFormats(_ player: AudioPlayback, in root: U
     }
 }
 
-private func firstPlaybackEvent(
+func firstPlaybackEvent(
     in stream: AsyncStream<AudioPlayback.Event>, timeout: Duration = .seconds(5)
 ) async -> AudioPlayback.Event? {
     await withTaskGroup(of: AudioPlayback.Event?.self) { group in

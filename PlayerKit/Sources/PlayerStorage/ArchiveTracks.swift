@@ -60,7 +60,7 @@ struct ArchiveTracks {
         let entries = try (0..<reader.count).map { index in
             try Self.entry(at: index, from: reader)
         }
-        let containsWii = entries.contains { !$0.member.directory && $0.format?.platformKey == "wii" }
+        let containsWii = entries.contains { !$0.member.directory && ($0.format?.platformKey == "wii" || $0.format?.platformKey == "playstation") }
         let limits = policies[profile ?? (containsWii ? .wii : .standard)]
         guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= limits.archiveBytes, entries.count <= limits.entries,

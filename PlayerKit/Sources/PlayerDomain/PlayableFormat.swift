@@ -1,8 +1,8 @@
 public enum PlayableFormat: String, CaseIterable, Sendable {
-    case spc, nsf, nsfe, brstm, bns, ast, psf, minipsf, mini2sf
+    case spc, nsf, nsfe, brstm, bns, ast, fag, xa, psf, minipsf, mini2sf
     case twoSF = "2sf"
 
-    public var containsSubtracks: Bool { self == .nsf || self == .nsfe }
+    public var containsSubtracks: Bool { self == .nsf || self == .nsfe || self == .fag || self == .xa }
 
     public var portableSoundVersion: UInt8? {
         switch self {
@@ -27,7 +27,7 @@ public enum PlayableFormat: String, CaseIterable, Sendable {
         case .spc: "snes"
         case .nsf, .nsfe: "nes"
         case .brstm, .bns, .ast: "wii"
-        case .psf, .minipsf: "playstation"
+        case .psf, .minipsf, .fag, .xa: "playstation"
         case .twoSF, .mini2sf: "nintendoDS"
         }
     }
@@ -37,7 +37,7 @@ public enum PlayableFormat: String, CaseIterable, Sendable {
         case .spc: "Super Nintendo"
         case .nsf, .nsfe: "NES / Famicom"
         case .brstm, .bns, .ast: "Nintendo Wii"
-        case .psf, .minipsf: "PlayStation"
+        case .psf, .minipsf, .fag, .xa: "PlayStation"
         case .twoSF, .mini2sf: "Nintendo DS"
         }
     }

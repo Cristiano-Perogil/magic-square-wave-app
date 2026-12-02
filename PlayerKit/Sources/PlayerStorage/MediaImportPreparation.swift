@@ -122,7 +122,19 @@ enum MediaImportPreparation {
         let fallback = Self.displayName(filename.deletingPathExtension)
         let ext = "." + filename.pathExtension
         let sourceName = String(fallback.prefix(160 - ext.count)) + ext
-        let title = decoder.title ?? (format.containsSubtracks ? "Faixa \(index + 1)" : fallback)
+        let untitled: String
+        switch format {
+        case .xa where decoder.trackCount > 1:
+            let suffix = " (\(index + 1))"
+            untitled = String(fallback.prefix(160 - suffix.count)) + suffix
+        case .xa:
+            untitled = fallback
+        case _ where format.containsSubtracks:
+            untitled = "Faixa \(index + 1)"
+        default:
+            untitled = fallback
+        }
+        let title = decoder.title ?? untitled
         let track = Track(id: format.usesStorageIndex ? digest + "-\(index)" : digest, title: title,
                           game: decoder.game ?? collection ?? "Sem jogo identificado", collection: collection,
                           sourceName: sourceName)

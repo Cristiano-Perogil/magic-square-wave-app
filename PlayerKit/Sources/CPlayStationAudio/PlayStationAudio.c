@@ -16,6 +16,7 @@ struct MSWPlayStationAudio {
     psx_t *machine;
     unsigned clocks;
     bool started;
+    bool prepared;
 };
 
 static void silence_logs(void) {
@@ -114,8 +115,43 @@ void msw_ps1_set_pal_timing(MSWPlayStationAudio *audio, bool enabled) {
     gpu->cycles = 0;
 }
 
+static bool uses_psf_compatibility(const uint8_t *ram) {
+    bool immediateReturn = false;
+    bool uncheckedCallback = false;
+    for (size_t offset = 0x10000; offset <= ramSize - 24; offset += 4) {
+        const uint8_t *code = ram + offset;
+        const uint32_t first = read_le32(code);
+        const uint32_t second = read_le32(code + 4);
+        const uint32_t third = read_le32(code + 8);
+        // lw $ra, offset($sp); jr $ra; addiu $sp, $sp, frameSize
+        if ((first >> 16) == 0x8fbf && second == 0x03e00008 &&
+            (third >> 16) == 0x27bd && (int16_t)third > 0) {
+            immediateReturn = true;
+        }
+        // A callback wrapper loads its target from a global, saves $ra and calls without a null check.
+        if ((first & 0xffe00000) == 0x3c000000 && (second >> 26) == 0x23 &&
+            (third >> 16) == 0x27bd && (int16_t)third < 0 &&
+            (read_le32(code + 12) >> 16) == 0xafbf) {
+            const uint32_t target = (first >> 16) & 31;
+            const uint32_t call = read_le32(code + 16);
+            if (target != 0 && ((second >> 21) & 31) == target && ((second >> 16) & 31) == target &&
+                call == ((target << 21) | 0x0000f809) && read_le32(code + 20) == 0) {
+                uncheckedCallback = true;
+            }
+        }
+        if (immediateReturn && uncheckedCallback) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void msw_ps1_render(MSWPlayStationAudio *audio, int16_t *samples, size_t frames) {
     psx_t *machine = audio->machine;
+    if (!audio->prepared) {
+        machine->cpu->immediate_loads = uses_psf_compatibility(machine->ram->buf);
+        audio->prepared = true;
+    }
     for (size_t frame = 0; frame < frames; ++frame) {
         while (audio->clocks < sampleClocks) {
             psx_update(machine);

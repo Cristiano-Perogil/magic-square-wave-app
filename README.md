@@ -2,13 +2,13 @@
 
 <img src="MagicSquareWaves/Assets.xcassets/AppIcon.appiconset/MoonHeadphones.png" width="96" height="96" alt="Lua crescente verde-água usando fones de ouvido">
 
-Magic Square Waves é um player para iPhone dedicado a trilhas de videogames em formatos de música de console. O app organiza arquivos locais em uma biblioteca, reproduz SPC de Super Nintendo, NSF/NSFE de NES/Famicom, BRSTM/BNS/AST de Nintendo Wii, PSF/miniPSF de PlayStation e 2SF/mini2SF de Nintendo DS. O app oferece um catálogo para localizar e baixar trilhas públicas do Zophar.
+Magic Square Waves é um player para iPhone dedicado a trilhas de videogames em formatos de música de console. O app organiza arquivos locais em uma biblioteca, reproduz SPC de Super Nintendo, NSF/NSFE de NES/Famicom, BRSTM/BNS/AST de Nintendo Wii, PSF/miniPSF/FAG/CD-XA de PlayStation e 2SF/mini2SF de Nintendo DS. O app oferece um catálogo para localizar e baixar trilhas públicas do Zophar.
 
 ## O que o app oferece
 
 - Biblioteca offline organizada por jogo, com as faixas agrupadas por coleção.
 - Playlists editáveis com capas da galeria e seleção por álbum, jogo ou faixa. A criação com IA está em **beta** e usa os jogos instalados, fontes textuais de gameplay e o modelo local da Apple em aparelhos compatíveis.
-- Importação de SPC, AST, PSF e 2SF avulsos e de pacotes ZIP e 7z pelo app Arquivos. Faixas que referenciam bibliotecas auxiliares devem vir no mesmo pacote que elas. Um pacote íntegro com faixas inválidas importa as válidas e informa os erros.
+- Importação de SPC, AST, PSF, XA e 2SF avulsos e de pacotes ZIP e 7z pelo app Arquivos. Faixas que referenciam bibliotecas auxiliares devem vir no mesmo pacote que elas. Um pacote íntegro com faixas inválidas importa as válidas e informa os erros.
 - Loop ativado por padrão em álbuns e playlists. Ao fim natural da faixa, o player permanece disponível. Para tocar a próxima automaticamente, ative **Configurações → Reprodução → Avançar ao fim da faixa**. Nas playlists com IA, atingir a duração programada de um momento leva ao seguinte.
 - Miniplayer com pausa, retomada e próxima faixa. A tela Agora Reproduzindo inclui faixa anterior e modo aleatório, com controles de mídia também na tela bloqueada e na Central de Controle.
 - Catálogo do Zophar com grade de consoles, busca global e busca por console com paginação. SNES, NES, Wii, PlayStation e Nintendo DS vêm habilitados. O detalhe do álbum permanece aberto ao trocar de aba, sem uma nova consulta ao Zophar.

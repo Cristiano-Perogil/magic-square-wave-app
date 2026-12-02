@@ -39,7 +39,7 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         case .megaDrive, .masterSystem: "VGM / VGZ"
         case .nintendo64: "USF"
         case .wii: "BRSTM / BNS / AST"
-        case .playstation: "PSF / miniPSF"
+        case .playstation: "PSF / miniPSF / FAG / XA"
         case .nintendoDS: "2SF / mini2SF"
         }
     }
@@ -51,8 +51,8 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         }
     }
 
-    var archiveProfile: ArchiveProfile { self == .wii ? .wii : .standard }
-    var transferTimeout: TimeInterval { self == .wii ? 15 * 60 : 120 }
+    var archiveProfile: ArchiveProfile { self == .wii || self == .playstation ? .wii : .standard }
+    var transferTimeout: TimeInterval { self == .wii || self == .playstation ? 15 * 60 : 120 }
 }
 
 public struct CatalogGame: Hashable, Identifiable, Sendable {

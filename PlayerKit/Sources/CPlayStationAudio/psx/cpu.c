@@ -1,5 +1,6 @@
 #include "cpu.h"
 #include "bus.h"
+#include "bus_init.h"
 #include "log.h"
 
 #include <stdlib.h>
@@ -296,6 +297,9 @@ void psx_cpu_cycle(psx_cpu_t* cpu) {
     }
 
     int cyc = psx_cpu_execute(cpu);
+    if (cpu->immediate_loads && cpu->load_d) {
+        DO_PENDING_LOAD;
+    }
 
     if (!cyc) {
         printf("psxe: Illegal instruction %08x at %08x (next=%08x, saved=%08x)\n", cpu->opcode, cpu->pc, cpu->next_pc, cpu->saved_pc);
@@ -878,9 +882,12 @@ static inline void psx_cpu_i_jalr(psx_cpu_t* cpu) {
     TRACE_RD("jalr");
 
     uint32_t s = cpu->r[S];
-
+    // A compatible PSF driver can call an unset callback. Keep the delay slot,
+    // then resume at the link address if there is no routine installed at zero.
+    if (cpu->immediate_loads && s == 0 && D == 31 && psx_ram_read32(cpu->bus->ram, 0) == 0) {
+        s = cpu->next_pc;
+    }
     DO_PENDING_LOAD;
-
     cpu->r[D] = cpu->next_pc;
 
     cpu->next_pc = s;
