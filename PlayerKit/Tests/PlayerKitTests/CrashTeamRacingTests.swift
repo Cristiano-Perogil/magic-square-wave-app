@@ -10,7 +10,7 @@ func crashTeamRacingPSFDecodesFromInstalledLibrary() async throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = LibraryStore(root: root)
     let report = try await store.importCatalogArchive(
-        URL(fileURLWithPath: path), id: "test:ctr", title: "Crash Team Racing", profile: .wii
+        URL(fileURLWithPath: path), id: "test:ctr", title: "Crash Team Racing", profile: .largeArchive
     )
     #expect(report.issues.isEmpty)
     let reopened = LibraryStore(root: root)

@@ -7,9 +7,15 @@ public protocol CatalogProvider: Sendable {
     var name: String { get }
     var homeURL: URL { get }
     var supportedConsoles: Set<CatalogConsole> { get }
+    /// Verified resource folder to stable library key, shared by equivalent editions across providers.
+    var bundledCollectionKeys: [String: String] { get }
     var archiveDestination: CatalogDestination { get }
     func page(console: CatalogConsole?, query: String, number: Int, enabled: [CatalogConsole]) async throws -> CatalogPage
     func album(for game: CatalogGame) async throws -> CatalogAlbum
+}
+
+public extension CatalogProvider {
+    var bundledCollectionKeys: [String: String] { [:] }
 }
 
 public protocol CatalogLibrary: Sendable {

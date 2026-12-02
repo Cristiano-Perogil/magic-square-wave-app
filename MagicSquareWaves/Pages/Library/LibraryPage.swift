@@ -112,7 +112,7 @@ private struct LibraryAlbumGrid<Header: View>: View {
                 NavigationLink(value: AppNavigation.LibraryRoute.album(game.id)) {
                     LibraryGridCard(title: game.name,
                                     subtitle: "\(game.platform) · \(TrackCountLabel.text(game.tracks.count))") {
-                        AlbumCover(url: artwork.artworkURL(forAlbumID: game.id))
+                        AlbumCover(url: artwork.artworkURL(forAlbumID: game.id), cornerRadius: CollectionCardStyle.coverRadius)
                     }
                 }
                 .buttonStyle(.plain)

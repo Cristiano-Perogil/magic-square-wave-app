@@ -1,5 +1,9 @@
 import SwiftUI
 
+enum CollectionCardStyle {
+    static let coverRadius: CGFloat = 19
+}
+
 struct LibraryGrid<Header: View, Cards: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @ViewBuilder let header: () -> Header

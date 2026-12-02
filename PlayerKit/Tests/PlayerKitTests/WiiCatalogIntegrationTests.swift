@@ -24,8 +24,8 @@ func realWiiCatalogAlbumImportsAllOriginalTracksAndLoops() async throws {
     if liveDownload {
         let archive = try #require(album.archive)
         file = try await CatalogTransfer().download(
-            archive, destination: ZopharSource.archives, limit: LibraryStore.archiveByteLimit(profile: .wii), resumeData: nil,
-            resourceTimeout: game.console.transferTimeout
+            archive, destination: ZopharSource.archives, limit: LibraryStore.archiveByteLimit(profile: .largeArchive), resumeData: nil,
+            resourceTimeout: game.console.transferPolicy.timeout
         ) { bytes, _ in progress.withLock { $0 = max($0, bytes) } }
     } else {
         file = source.appending(path: "original.zip")
@@ -40,7 +40,7 @@ func realWiiCatalogAlbumImportsAllOriginalTracksAndLoops() async throws {
         title: game.title, releaseDate: album.releaseDate, manufacturer: album.publisher, platform: game.console.name
     )
     let report = try await store.importCatalogArchive(
-        file, id: game.id, title: game.title, metadata: metadata, profile: .wii, normalize: { input in
+        file, id: game.id, title: game.title, metadata: metadata, profile: .largeArchive, normalize: { input in
             try await TrackTitleCatalog().resolve(game: album.game, input: input)
         }
     )
@@ -81,7 +81,7 @@ private func verifyInstalledTitleRecovery(
     file: URL, root: URL, game: CatalogGame, metadata: AlbumMetadata, expected: [String: String]
 ) async throws {
     let legacy = LibraryStore(root: root.appending(path: "Legacy"))
-    _ = try await legacy.importCatalogArchive(file, id: game.id, title: game.title, metadata: metadata, profile: .wii)
+    _ = try await legacy.importCatalogArchive(file, id: game.id, title: game.title, metadata: metadata, profile: .largeArchive)
     let original = try #require(try await legacy.snapshot().artworkAlbums.first)
     let catalog = TrackTitleCatalog()
     let normalized = try await legacy.normalizeInstalledTitles(
@@ -102,7 +102,7 @@ func realGalaxyArchiveImportsAllASTTracksAndKeepsTheirLoopBehavior() async throw
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = LibraryStore(root: directory)
     let id = "zophar:/music/nintendo-wii/super-mario-galaxy"
-    let report = try await store.importCatalogArchive(file, id: id, title: "Super Mario Galaxy", profile: .wii)
+    let report = try await store.importCatalogArchive(file, id: id, title: "Super Mario Galaxy", profile: .largeArchive)
     #expect(report.added == 97)
     #expect(report.issues.isEmpty)
     let reopened = LibraryStore(root: directory)

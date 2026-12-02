@@ -5,6 +5,7 @@ import SwiftUI
 
 @main
 struct MagicSquareWavesApp: App {
+    @State private var playlists: PlaylistLibraryModel
     @State private var player: PlayerViewModel
     @State private var library: LibraryViewModel
     @State private var catalog: CatalogClient
@@ -43,6 +44,7 @@ struct MagicSquareWavesApp: App {
         self.store = store
         self.generator = PlaylistGenerator(catalogAlbum: catalog.matchingAlbum, relationships: library.relationships,
                                            research: GameplayResearch(), recommender: FoundationCampaignRecommender())
+        _playlists = State(initialValue: PlaylistLibraryModel(store: PlaylistStore(), didSave: player.updatePlaylist, didRemove: player.stopPlaylist))
         _player = State(initialValue: player)
         _library = State(initialValue: library)
         _catalog = State(initialValue: catalog)
@@ -50,7 +52,7 @@ struct MagicSquareWavesApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(model: player, library: library, generator: generator, catalog: catalog)
+            ContentView(playlists: playlists, model: player, library: library, generator: generator, catalog: catalog)
                 .preferredColorScheme(.dark)
                 .task {
                     let tracks = await library.load(prepare: seedBundledCollection, synchronize: syncInitialCatalogStatus)
@@ -74,9 +76,9 @@ struct MagicSquareWavesApp: App {
     }
 
     private func syncInitialCatalogStatus() async {
-        _ = try? await store.linkCatalogAlbum(
-            "zophar:/music/nintendo-snes-spc/super-mario-world", toLocalCollection: Self.bundledCollection
-        )
+        if let key = catalog.libraryKey(forBundledCollection: Self.bundledCollection) {
+            _ = try? await store.linkCatalogAlbum(key, toLocalCollection: Self.bundledCollection)
+        }
         await catalog.refreshLibraryStatus()
     }
 }

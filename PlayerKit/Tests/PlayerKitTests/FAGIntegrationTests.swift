@@ -26,7 +26,7 @@ func importsAndPlaysRealFAGArchive() async throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = LibraryStore(root: root)
     let report = try await store.importCatalogArchive(
-        URL(fileURLWithPath: path), id: "test:fag", title: "FAG", profile: .wii
+        URL(fileURLWithPath: path), id: "test:fag", title: "FAG", profile: .largeArchive
     )
     print("FAG import added=\(report.added) issues=\(report.issues)")
     #expect(report.added >= 23)

@@ -51,10 +51,8 @@ struct PlaylistEditor: View {
                 } label: {
                     Label("Adicionar músicas", systemImage: "plus.circle")
                 }
-                let rows = player.playlistTracks(model.draft)
-                let byID = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.id.map { ($0, row) } })
-                ForEach(model.draft.entries) { entry in
-                    if let item = byID[entry.id] {
+                ForEach(PlaylistOccurrence.resolve(model.draft, games: player.games)) { entry in
+                    if let item = entry.item {
                         PlaylistTrackLabel(item: item, player: player)
                             .accessibilityIdentifier("playlist-edit-entry-\(entry.id)")
                     } else {

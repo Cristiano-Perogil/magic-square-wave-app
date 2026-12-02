@@ -31,8 +31,13 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
         }
     }
 
-    var archiveProfile: ArchiveProfile { self == .wii || self == .playstation ? .wii : .standard }
-    var transferTimeout: TimeInterval { self == .wii || self == .playstation ? 15 * 60 : 120 }
+    var transferPolicy: (profile: ArchiveProfile, timeout: TimeInterval) {
+        switch self {
+        case .wii, .playstation: (.largeArchive, 900)
+        case .snes, .nes, .megaDrive, .masterSystem, .nintendo64, .nintendoDS: (.standard, 120)
+        }
+    }
+
 }
 
 public struct CatalogGame: Hashable, Identifiable, Sendable {

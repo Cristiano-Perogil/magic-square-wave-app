@@ -6,7 +6,7 @@ struct AlbumCover: View {
     @State private var loaded: (url: URL, image: UIImage)?
 
     var body: some View {
-        ConsoleCover()
+        ConsoleCover(cornerRadius: 0)
             .overlay {
                 if let loaded, loaded.url == url {
                     Image(uiImage: loaded.image)

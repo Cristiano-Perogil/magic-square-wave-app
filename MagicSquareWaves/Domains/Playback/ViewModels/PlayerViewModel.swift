@@ -102,17 +102,7 @@ final class PlayerViewModel: SystemPlaybackControlling {
     }
 
     func playlistTracks(_ playlist: SavedPlaylist) -> [PlaybackQueueItem] {
-        let albums = Dictionary(uniqueKeysWithValues: games.map { game in
-            var tracks = Dictionary(uniqueKeysWithValues: game.tracks.map { ($0.id, $0) })
-            for (id, replacement) in game.trackAliases where tracks[id] == nil {
-                tracks[id] = tracks[replacement]
-            }
-            return (game.id, tracks)
-        })
-        return playlist.entries.compactMap { entry in
-            guard let track = albums[entry.albumID]?[entry.trackID] else { return nil }
-            return PlaybackQueueItem(track: track, albumID: entry.albumID, entry: entry)
-        }
+        PlaylistOccurrence.resolve(playlist, games: games).compactMap(\.item)
     }
 
     func play(_ playlist: SavedPlaylist, entryID: UUID? = nil) async {

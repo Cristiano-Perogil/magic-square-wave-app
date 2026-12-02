@@ -414,12 +414,12 @@ private func makeCatalogAlbum(_ game: CatalogGame) -> CatalogAlbum {
     #expect(page.games.map(\.console) == [.wii])
     #expect(page.games.map(\.id) == ["zophar:/music/nintendo-wii/sample"])
     #expect(CatalogConsole.wii.searchID == "14")
-    #expect(try LibraryStore.archiveByteLimit(profile: CatalogConsole.wii.archiveProfile) == 2_000_000_000)
+    #expect(try LibraryStore.archiveByteLimit(profile: CatalogConsole.wii.transferPolicy.profile) == 2_000_000_000)
     #expect(try LibraryStore.archiveByteLimit() == 32 << 20)
 }
 
 @Test func downloadChecksArchiveLimitAndAdditionalDiskSpace() throws {
-    let limit = try LibraryStore.archiveByteLimit(profile: .wii)
+    let limit = try LibraryStore.archiveByteLimit(profile: .largeArchive)
     try CatalogTransfer.checkSize(received: 0, expected: 2_000_000_000, resumedAt: 0, limit: limit, available: 2_000_000_000)
     #expect(throws: CatalogError.self) {
         try CatalogTransfer.checkSize(received: 0, expected: 2_000_000_001, resumedAt: 0, limit: limit, available: 3_000_000_000)

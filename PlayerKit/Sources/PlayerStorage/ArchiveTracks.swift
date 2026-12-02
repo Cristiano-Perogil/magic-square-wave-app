@@ -61,7 +61,7 @@ struct ArchiveTracks {
             try Self.entry(at: index, from: reader)
         }
         let containsWii = entries.contains { !$0.member.directory && ($0.format?.platformKey == "wii" || $0.format?.platformKey == "playstation") }
-        let limits = policies[profile ?? (containsWii ? .wii : .standard)]
+        let limits = policies[profile ?? (containsWii ? .largeArchive : .standard)]
         guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= limits.archiveBytes, entries.count <= limits.entries,
               reader.largestBlock <= UInt64(limits.expandedBytes) else { throw ImportError.limitExceeded }

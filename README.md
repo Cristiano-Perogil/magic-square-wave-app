@@ -68,6 +68,10 @@ Toque em **Baixar** no detalhe do álbum. O app aceita ZIPs Wii de até **2 GB**
 
 O suporte a AST PCM16 foi validado com as 96 faixas AST de *Super Mario Galaxy*. Se você já importou o álbum e recebeu avisos de AST indisponível, use **Baixar** novamente no catálogo para adicionar as faixas que faltavam ao álbum existente. A opção **Loop de faixas** em Configurações também vale para AST. [Super Mario Galaxy no Zophar](https://www.zophar.net/music/nintendo-wii/super-mario-galaxy)
 
+## Guia de implementação
+
+Antes de modificar o projeto, consulte as regras de escopo, testes e acessibilidade no [guia para agentes](AGENTS.md). O [documento de arquitetura e implementação](SDD_Player_VGM.md) detalha os fluxos, os exemplos por formato e os comandos de validação.
+
 ## Estrutura
 
 - [App](MagicSquareWaves/App) compõe o aplicativo. [Pages](MagicSquareWaves/Pages) contém as telas SwiftUI e os controladores de navegação.

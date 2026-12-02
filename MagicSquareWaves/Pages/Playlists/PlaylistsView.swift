@@ -2,10 +2,10 @@ import SwiftUI
 import PlayerDomain
 
 struct PlaylistsView: View {
+    let library: PlaylistLibraryModel
     let player: PlayerViewModel
     let acceptRelationship: (String, String, String) async throws -> Void
     let generator: PlaylistGenerator
-    @State private var library = PlaylistLibraryModel()
     @State private var path: [UUID] = []
     @State private var editing: SavedPlaylist?
     @State private var removal: SavedPlaylist?
@@ -32,7 +32,7 @@ struct PlaylistsView: View {
                         ForEach(library.playlists) { playlist in
                             NavigationLink(value: playlist.id) {
                                 LibraryGridCard(title: playlist.title, subtitle: TrackCountLabel.text(playlist.entries.count)) {
-                                    PlaylistCover(data: playlist.artwork)
+                                    PlaylistCover(data: playlist.artwork, cornerRadius: CollectionCardStyle.coverRadius)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -61,7 +61,6 @@ struct PlaylistsView: View {
             NavigationStack {
                 PlaylistEditor(playlist: playlist, player: player, generator: generator, acceptRelationship: acceptRelationship) { updated in
                     try await library.save(updated)
-                    await player.updatePlaylist(updated)
                 }
             }
             .tint(AppColor.accent)
@@ -84,7 +83,6 @@ struct PlaylistsView: View {
     private func remove(_ playlist: SavedPlaylist) async {
         do {
             try await library.remove(playlist)
-            await player.stopPlaylist(playlist.id)
             path.removeAll { $0 == playlist.id }
         } catch {
             self.error = error.localizedDescription

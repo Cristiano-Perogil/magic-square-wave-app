@@ -79,6 +79,10 @@ public final class CatalogClient {
         return try await source.album(for: game)
     }
 
+    public func libraryKey(forBundledCollection collection: String) -> String? {
+        source.bundledCollectionKeys[collection]
+    }
+
     public func refreshLibraryStatus() async {
         do {
             applyLibraryStatus(try await library.catalogStatus())
@@ -146,8 +150,8 @@ public final class CatalogClient {
         do {
             let file = try await transfer.download(
                 archive, destination: source.archiveDestination,
-                limit: type(of: library).archiveByteLimit(profile: game.console.archiveProfile),
-                resumeData: resumeData, resourceTimeout: game.console.transferTimeout
+                limit: type(of: library).archiveByteLimit(profile: game.console.transferPolicy.profile),
+                resumeData: resumeData, resourceTimeout: game.console.transferPolicy.timeout
             ) { [weak self] bytes, expected in
                 Task { @MainActor in self?.updateProgress(id: game.id, token: token, bytes: bytes, expected: expected) }
             }
@@ -157,7 +161,7 @@ public final class CatalogClient {
                 title: game.title, releaseDate: album.releaseDate ?? game.year,
                 manufacturer: album.publisher ?? game.developer, platform: game.console.name,
                 alternativeTitle: game.alternativeTitle
-            ), profile: game.console.archiveProfile, normalize: titleNormalization(for: album, token: token))
+            ), profile: game.console.transferPolicy.profile, normalize: titleNormalization(for: album, token: token))
             applyLibraryStatus(try await library.catalogStatus())
             states.removeValue(forKey: game.id)
         } catch let interruption as DownloadInterruption {

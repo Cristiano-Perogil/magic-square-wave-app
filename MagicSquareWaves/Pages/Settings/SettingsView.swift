@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: PlayerViewModel
+    let artwork: LibraryArtworkModel
 
     var body: some View {
         NavigationStack {
@@ -25,9 +26,9 @@ struct SettingsView: View {
                 }
                 Section("Integrações") {
                     NavigationLink {
-                        ArtworkSettingsView(model: model.artwork)
+                        ArtworkSettingsView(model: artwork)
                     } label: {
-                        Label("Capas do \(model.artwork.providerName)", systemImage: "photo")
+                        Label("Capas do \(artwork.providerName)", systemImage: "photo")
                     }
                     .accessibilityIdentifier("artwork-settings-link")
                 }
