@@ -24,12 +24,15 @@ struct LibraryPage: View {
                             .disabled(library.isImporting)
                     }
                 } else {
-                    LibraryGrid {
-                        ForEach(library.games) { game in
-                            NavigationLink(value: game.id) { gameCard(game) }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("album-\(game.id)")
-                        }
+                    LibraryAlbumGrid(albums: library.games, artwork: library.artwork) {
+                        ShortcutBar(items: library.consoleShortcuts.map { console in
+                            ShortcutItem(id: console.id, label: console.name, icon: console.icon) {
+                                navigation.openConsole(console)
+                            }
+                        })
+                        Text("Álbuns")
+                            .font(AppFont.collectionTitle)
+                            .accessibilityAddTraits(.isHeader)
                     }
                 }
             }
@@ -44,9 +47,14 @@ struct LibraryPage: View {
                     }
                 }
             }
-            .navigationDestination(for: String.self) { id in
-                if let game = library.games.first(where: { $0.id == id }) {
-                    AlbumPage(model: model, library: library, game: game) { pendingRemoval = $0 }
+            .navigationDestination(for: AppNavigation.LibraryRoute.self) { route in
+                switch route {
+                case let .console(console):
+                    LibraryConsolePage(console: console, library: library)
+                case let .album(id):
+                    if let game = library.games.first(where: { $0.id == id }) {
+                        AlbumPage(model: model, library: library, game: game) { pendingRemoval = $0 }
+                    }
                 }
             }
         }
@@ -74,16 +82,42 @@ struct LibraryPage: View {
                  : "A faixa será removida do álbum selecionado.")
         }
         .onChange(of: library.games) { _, games in
-            let existing = Set(games.map(\.id))
-            if navigation.libraryPath.contains(where: { !existing.contains($0) }) {
-                navigation.libraryPath.removeAll()
-            }
+            navigation.reconcileLibraryAlbums(Set(games.map(\.id)))
         }
     }
+}
 
-    private func gameCard(_ game: LibraryGame) -> some View {
-        LibraryGridCard(title: game.name, subtitle: "\(game.platform) · \(TrackCountLabel.text(game.tracks.count))") {
-            AlbumCover(url: model.artwork.artworkURL(forAlbumID: game.id))
+private struct LibraryConsolePage: View {
+    let console: ConsolePresentation
+    let library: LibraryViewModel
+
+    var body: some View {
+        let albums = library.albums(for: console)
+        LibraryAlbumGrid(albums: albums, artwork: library.artwork) {
+            AlbumCountLabel(count: albums.count)
+                .accessibilityIdentifier("console-album-count")
+        }
+        .navigationTitle(console.name)
+    }
+}
+
+private struct LibraryAlbumGrid<Header: View>: View {
+    let albums: [LibraryGame]
+    let artwork: LibraryArtworkModel
+    @ViewBuilder let header: () -> Header
+
+    var body: some View {
+        LibraryGrid(header: header) {
+            ForEach(albums) { game in
+                NavigationLink(value: AppNavigation.LibraryRoute.album(game.id)) {
+                    LibraryGridCard(title: game.name,
+                                    subtitle: "\(game.platform) · \(TrackCountLabel.text(game.tracks.count))") {
+                        AlbumCover(url: artwork.artworkURL(forAlbumID: game.id))
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("album-\(game.id)")
+            }
         }
     }
 }

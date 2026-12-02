@@ -37,7 +37,8 @@ let package = Package(
         ),
         .target(name: "PlayerAudio", dependencies: ["MediaDecoder"]),
         .target(name: "TrackMetadata", dependencies: ["PlayerDomain"]),
-        .target(name: "PlayerCatalog", dependencies: ["PlayerStorage", "TrackMetadata"], resources: [.process("Resources")]),
+        .target(name: "PlayerCatalog", dependencies: ["PlayerDomain", "PlayerStorage", "TrackMetadata"],
+                resources: [.process("Resources")]),
         .testTarget(name: "PlayerKitTests", dependencies: ["PlayerStorage", "PlayerCatalog", "SPCDecoder", "MediaDecoder", "PlayerAudio", "TrackMetadata", "CMiniz"], exclude: ["Fixtures"]),
     ],
     cxxLanguageStandard: .cxx17

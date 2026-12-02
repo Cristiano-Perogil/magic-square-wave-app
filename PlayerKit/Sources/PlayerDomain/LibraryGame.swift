@@ -8,6 +8,10 @@ public struct LibraryGame: Identifiable, Equatable, Sendable {
     public let metadata: AlbumMetadata?
     public let trackAliases: [String: String]
 
+    public var console: ConsolePresentation? {
+        ConsolePresentation.allCases.first { $0.name == platform } ?? tracks.first?.format.console
+    }
+
     public init(
         id: String, name: String, platform: String, tracks: [Track], metadata: AlbumMetadata?,
         trackAliases: [String: String] = [:]

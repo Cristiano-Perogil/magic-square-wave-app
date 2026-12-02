@@ -22,23 +22,16 @@ public enum PlayableFormat: String, CaseIterable, Sendable {
         }
     }
 
-    public var platformKey: String {
+    public var console: ConsolePresentation {
         switch self {
-        case .spc: "snes"
-        case .nsf, .nsfe: "nes"
-        case .brstm, .bns, .ast: "wii"
-        case .psf, .minipsf, .fag, .xa: "playstation"
-        case .twoSF, .mini2sf: "nintendoDS"
+        case .spc: .snes
+        case .nsf, .nsfe: .nes
+        case .brstm, .bns, .ast: .wii
+        case .psf, .minipsf, .fag, .xa: .playstation
+        case .twoSF, .mini2sf: .nintendoDS
         }
     }
 
-    public var platform: String {
-        switch self {
-        case .spc: "Super Nintendo"
-        case .nsf, .nsfe: "NES / Famicom"
-        case .brstm, .bns, .ast: "Nintendo Wii"
-        case .psf, .minipsf, .fag, .xa: "PlayStation"
-        case .twoSF, .mini2sf: "Nintendo DS"
-        }
-    }
+    public var platformKey: String { console.id }
+    public var platform: String { console.name }
 }

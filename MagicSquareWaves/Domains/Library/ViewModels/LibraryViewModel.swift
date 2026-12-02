@@ -135,6 +135,16 @@ final class LibraryViewModel {
         return games.contains(where: { $0.id == id }) ? id : nil
     }
 
+    var consoleShortcuts: [ConsolePresentation] {
+        Set(games.compactMap(\.console)).sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    func albums(for console: ConsolePresentation) -> [LibraryGame] {
+        games.filter { $0.console == console }
+    }
+
     func acceptRelationship(albumID: String, key: String, trackID: String) async throws {
         try await library.saveTrackRelationship(albumID: albumID, key: key, trackID: trackID)
     }

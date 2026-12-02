@@ -1,4 +1,5 @@
 import Foundation
+import PlayerDomain
 import PlayerStorage
 
 public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendable {
@@ -6,31 +7,10 @@ public enum CatalogConsole: String, CaseIterable, Identifiable, Hashable, Sendab
 
     public var id: String { rawValue }
 
-    public var name: String {
-        switch self {
-        case .snes: "Super Nintendo"
-        case .nes: "NES / Famicom"
-        case .megaDrive: "Mega Drive / Genesis"
-        case .masterSystem: "Master System"
-        case .nintendo64: "Nintendo 64"
-        case .wii: "Nintendo Wii"
-        case .playstation: "PlayStation"
-        case .nintendoDS: "Nintendo DS"
-        }
-    }
+    private var presentation: ConsolePresentation? { ConsolePresentation(rawValue: rawValue) }
 
-    public var icon: String {
-        switch self {
-        case .snes: "gamecontroller.fill"
-        case .nes: "dpad.fill"
-        case .megaDrive: "gamecontroller"
-        case .masterSystem: "rectangle.split.2x1.fill"
-        case .nintendo64: "cube.fill"
-        case .wii: "figure.tennis"
-        case .playstation: "playstation.logo"
-        case .nintendoDS: "rectangle.on.rectangle"
-        }
-    }
+    public var name: String { presentation?.name ?? rawValue }
+    public var icon: String { presentation?.icon ?? "gamecontroller" }
 
     public var format: String {
         switch self {
