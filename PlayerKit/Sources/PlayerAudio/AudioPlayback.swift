@@ -74,8 +74,8 @@ public actor AudioPlayback {
         makeEngine = { AVAudioEngine() }
     }
 
-    init(engine: AVAudioEngine) {
-        makeEngine = { engine }
+    init(makeEngine: @escaping @Sendable () -> AVAudioEngine) {
+        self.makeEngine = makeEngine
     }
 
     public func start(

@@ -1,4 +1,3 @@
-import AVFAudio
 import Foundation
 import MediaDecoder
 @testable import PlayerAudio
@@ -265,8 +264,8 @@ func wiiAudioGraphChangesSampleRateAndDeliversFiniteEnd() async throws {
     streamData.put(blockSize + 8, at: 0x104)
     try streamData.write(to: loop)
     try wiiBNSSample().write(to: banner)
-    let engine = AVAudioEngine()
-    let player = AudioPlayback(engine: engine)
+    let engine = TestAudioEngine()
+    let player = AudioPlayback { engine }
     try await player.start(file: loop) { _ in }
 
     let stream = AsyncStream.makeStream(of: AudioPlayback.Event.self)

@@ -9,11 +9,11 @@ import Testing
     defer { try? FileManager.default.removeItem(at: file) }
     try wiiASTSample().write(to: file)
 
-    let engine = PauseTrackingAudioEngine()
+    let engine = TestAudioEngine()
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 32_000, channels: 2))
     try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
     let output = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
-    let audio = AudioPlayback(engine: engine)
+    let audio = AudioPlayback { engine }
     let updates = Mutex<[AudioPlayback.TransportUpdate]>([])
     let recordUpdate: @Sendable (AudioPlayback.Event) -> Void = { event in
         if case let .transport(update) = event {
@@ -114,7 +114,8 @@ import Testing
     #expect(!engine.isRunning)
 }
 
-private final class PauseTrackingAudioEngine: AVAudioEngine, @unchecked Sendable {
+// Tests configure and drive the engine between calls to the playback actor.
+final class TestAudioEngine: AVAudioEngine, @unchecked Sendable {
     let pauses = Mutex(0)
 
     override func pause() {
