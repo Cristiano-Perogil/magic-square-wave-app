@@ -10,5 +10,6 @@ enum AppColor {
     static let playerEnd = Color.black
     static let coverStart = Color(red: 0.13, green: 0.35, blue: 0.37)
     static let coverEnd = Color(red: 0.08, green: 0.15, blue: 0.24)
+    static let shortcutBackground = Color(red: 0.08, green: 0.22, blue: 0.22)
     static let artworkShadow = Color.black.opacity(0.28)
 }
