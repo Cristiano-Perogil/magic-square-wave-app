@@ -25,9 +25,27 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
+			<string>dev.magic-square-waves.nsf</string>
+			<key>UTTypeDescription</key>
+			<string>Áudio de Nintendo (NSF e NSFE)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>nsf</string>
+					<string>nsfe</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
 			<string>dev.magic-square-waves.ast</string>
 			<key>UTTypeDescription</key>
-			<string>Áudio de Nintendo Wii (AST)</string>
+			<string>Áudio de Nintendo Wii</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
@@ -37,6 +55,8 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>ast</string>
+					<string>brstm</string>
+					<string>bns</string>
 				</array>
 			</dict>
 		</dict>
@@ -62,7 +82,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>dev.magic-square-waves.xa</string>
 			<key>UTTypeDescription</key>
-			<string>Áudio de PlayStation (CD-XA)</string>
+			<string>Áudio de PlayStation (CD-XA e FAG)</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
@@ -70,7 +90,10 @@
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
-				<string>xa</string>
+				<array>
+					<string>xa</string>
+					<string>fag</string>
+				</array>
 			</dict>
 		</dict>
 		<dict>

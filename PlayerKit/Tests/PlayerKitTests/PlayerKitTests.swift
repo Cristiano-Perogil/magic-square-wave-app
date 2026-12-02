@@ -461,7 +461,7 @@ func emulatedPlaybackFixture(for format: PlayableFormat) throws -> (data: Data, 
         ]), named: "Wii grande.zip", to: root)
         let report = try await store.importCatalogArchive(archive, id: "test:/wii-archive", title: "Wii", profile: .largeArchive)
         #expect(report.added == 1)
-        #expect(report.issues == ["Original.dsp — formato ainda indisponível."])
+        #expect(report.issues == ["Original.dsp. Formato ainda indisponível."])
         #expect(try await store.tracks().map(\.sourceName) == ["Banner.bns"])
     }
 }

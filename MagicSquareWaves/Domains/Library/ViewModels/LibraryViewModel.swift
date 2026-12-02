@@ -19,6 +19,7 @@ final class LibraryViewModel {
     private(set) var games: [LibraryGame] = []
     private(set) var isLoading = true
     private(set) var isImporting = false
+    var importFeedback: LibraryImportFeedback?
     private(set) var normalizingAlbums: Set<String> = []
     @ObservationIgnored var didRefresh: (() async -> Void)?
     @ObservationIgnored var didRemove: (() async -> Void)?
@@ -69,25 +70,27 @@ final class LibraryViewModel {
             var duplicates = 0
             var issues: [String] = []
             for url in urls {
+                guard LibraryImportTypes.accepts(url) else {
+                    issues.append("\(url.lastPathComponent). Formato incompatível.")
+                    continue
+                }
                 do {
                     let report = try await library.importFile(url)
                     added += report.added
                     duplicates += report.duplicates
                     issues.append(contentsOf: report.issues)
                 } catch {
-                    issues.append("\(url.lastPathComponent) — \(error.localizedDescription)")
+                    issues.append("\(url.lastPathComponent). \(error.localizedDescription)")
                 }
             }
-            try await refreshSnapshot()
-            let imported = added == 1 ? "1 faixa adicionada" : "\(added) faixas adicionadas"
-            let existing = duplicates == 1 ? "1 faixa já na biblioteca" : "\(duplicates) faixas já na biblioteca"
-            notices.current = AppNotices.Notice(
-                title: added > 0 ? "Importação concluída" : "Nenhuma faixa nova",
-                message: "\(imported) · \(existing)",
-                issues: issues
-            )
+            do {
+                try await refreshSnapshot()
+            } catch {
+                issues.append("Não foi possível atualizar a biblioteca. \(error.localizedDescription)")
+            }
+            importFeedback = LibraryImportFeedback(added: added, duplicates: duplicates, issues: issues)
         } catch {
-            showError("Falha na importação", error)
+            importFeedback = LibraryImportFeedback(error: error)
         }
     }
 

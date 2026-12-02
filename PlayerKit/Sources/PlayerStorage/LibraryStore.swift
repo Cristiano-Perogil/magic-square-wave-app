@@ -506,7 +506,7 @@ public actor LibraryStore {
                     data, file: file, name: file.lastPathComponent, collection: folder.lastPathComponent
                 )
             } catch {
-                issues.append("\(MediaImportPreparation.displayName(file.lastPathComponent)) — \(error.localizedDescription)")
+                issues.append("\(MediaImportPreparation.displayName(file.lastPathComponent)). \(error.localizedDescription)")
             }
         }
         guard !candidates.isEmpty else { throw ImportError.noTracks(issues) }

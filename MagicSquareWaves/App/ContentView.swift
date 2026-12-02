@@ -64,9 +64,6 @@ struct ContentView: View {
             NavigationStack {
                 List {
                     Text(notice.message)
-                    ForEach(Array(notice.issues.enumerated()), id: \.offset) { _, issue in
-                        Text(issue)
-                    }
                 }
                 .navigationTitle(notice.title)
                 .navigationBarTitleDisplayMode(.inline)

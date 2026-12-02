@@ -137,9 +137,9 @@ struct ArchiveTracks {
             } else if entry.canStage {
                 try consume(entry.name, data)
             } else if entry.format != nil || entry.soundVersion != nil {
-                issues.append("\(entry.name) — faixa acima do limite de tamanho do formato.")
+                issues.append("\(entry.name). Faixa acima do limite de tamanho do formato.")
             } else if Self.unsupportedAudio.contains(entry.ext) {
-                issues.append("\(entry.name) — formato ainda indisponível.")
+                issues.append("\(entry.name). Formato ainda indisponível.")
             }
         }
         return issues

@@ -32,7 +32,7 @@ enum MediaImportPreparation {
             do {
                 tracks = try Self.tracks(data, file: file, name: name, collection: collection)
             } catch {
-                trackIssues.append("\(Self.displayName(name)) — \(error.localizedDescription)")
+                trackIssues.append("\(Self.displayName(name)). \(error.localizedDescription)")
                 return
             }
             try data.write(to: file)
@@ -97,7 +97,7 @@ enum MediaImportPreparation {
                     }
                 }
             } catch {
-                issues.append("\(Self.displayName(name)) — \(error.localizedDescription)")
+                issues.append("\(Self.displayName(name)). \(error.localizedDescription)")
             }
             if let standaloneFile { try standaloneFile.data.write(to: standaloneFile.url) }
         }

@@ -20,7 +20,7 @@ struct ShortcutBar: View {
                                 .font(AppFont.sectionIcon)
                                 .foregroundStyle(AppColor.accent)
                                 .frame(width: 64, height: 64)
-                                .background(AppColor.shortcutBackground, in: RoundedRectangle(cornerRadius: 16))
+                                .background(AppColor.shortcutBackground, in: RoundedRectangle(cornerRadius: AppShape.panelRadius))
                             Text(item.label)
                                 .font(AppFont.secondary)
                                 .foregroundStyle(AppColor.text)

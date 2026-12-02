@@ -2,10 +2,17 @@ import PlayerDomain
 import SwiftUI
 
 struct LibraryPage: View {
+    private enum ImportOrigin: Hashable {
+        case toolbar, emptyLibrary
+    }
+
     let model: PlayerViewModel
     let library: LibraryViewModel
     @Bindable var navigation: AppNavigation
+    @State private var selectedImportDetails: LibraryImportFeedback?
     @State private var showingImporter = false
+    @State private var importOrigin: ImportOrigin?
+    @AccessibilityFocusState(for: .voiceOver) private var focusedImportOrigin: ImportOrigin?
     @State private var pendingRemoval: LibraryViewModel.Removal?
 
     var body: some View {
@@ -19,7 +26,8 @@ struct LibraryPage: View {
                     } description: {
                         Text("Importe um SPC ou um álbum ZIP pelo app Arquivos.")
                     } actions: {
-                        Button("Importar arquivos") { showingImporter = true }
+                        Button("Importar arquivos") { openImporter(from: .emptyLibrary) }
+                            .accessibilityFocused($focusedImportOrigin, equals: .emptyLibrary)
                             .buttonStyle(PrimaryActionButtonStyle())
                             .disabled(library.isImporting)
                     }
@@ -36,15 +44,30 @@ struct LibraryPage: View {
                     }
                 }
             }
+            .modifier(OperationStatusPlacement(
+                message: library.importFeedback?.message,
+                isTop: true,
+                showDetails: importDetailsAction,
+                dismiss: { library.importFeedback = nil }
+            ))
             .navigationTitle("Biblioteca")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    if library.isImporting {
-                        LoadingIndicator("Importando arquivos", showsLabel: false)
-                    } else {
-                        Button("Importar", systemImage: "plus") { showingImporter = true }
-                            .accessibilityIdentifier("import-tracks")
+                    Button {
+                        openImporter(from: .toolbar)
+                    } label: {
+                        if library.isImporting {
+                            ProgressView()
+                                .accessibilityHidden(true)
+                        } else {
+                            Image(systemName: "plus")
+                        }
                     }
+                    .disabled(library.isImporting)
+                    .accessibilityLabel("Importar")
+                    .accessibilityValue(library.isImporting ? "Importando arquivos" : "")
+                    .accessibilityIdentifier("import-tracks")
+                    .accessibilityFocused($focusedImportOrigin, equals: .toolbar)
                 }
             }
             .navigationDestination(for: AppNavigation.LibraryRoute.self) { route in
@@ -61,9 +84,26 @@ struct LibraryPage: View {
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: LibraryImportTypes.supported,
-            allowsMultipleSelection: true
-        ) { result in
-            Task { await library.importFiles(result) }
+            allowsMultipleSelection: true,
+            onCompletion: { result in
+                restoreImportFocus()
+                Task { await library.importFiles(result) }
+            },
+            onCancellation: restoreImportFocus
+        )
+        .sheet(item: $selectedImportDetails) { feedback in
+            NavigationStack {
+                List(Array(feedback.issues.enumerated()), id: \.offset) { _, issue in
+                    Text(issue)
+                }
+                .navigationTitle("Detalhes da importação")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Concluir") { selectedImportDetails = nil }
+                    }
+                }
+            }
         }
         .alert("Remover da biblioteca?", isPresented: Binding(
             get: { pendingRemoval != nil },
@@ -84,6 +124,41 @@ struct LibraryPage: View {
         .onChange(of: library.games) { _, games in
             navigation.reconcileLibraryAlbums(Set(games.map(\.id)))
         }
+        .onChange(of: library.games.isEmpty) { _, isEmpty in
+            if !isEmpty, canRestoreImportFocus, focusedImportOrigin == .emptyLibrary {
+                focusedImportOrigin = .toolbar
+            }
+        }
+    }
+
+    private func openImporter(from origin: ImportOrigin) {
+        importOrigin = origin
+        focusedImportOrigin = nil
+        showingImporter = true
+    }
+
+    private func restoreImportFocus() {
+        guard let origin = importOrigin else { return }
+        importOrigin = nil
+        Task { @MainActor in
+            await Task.yield()
+            guard canRestoreImportFocus else { return }
+            if origin == .emptyLibrary, !library.isLoading, library.games.isEmpty {
+                focusedImportOrigin = .emptyLibrary
+            } else {
+                focusedImportOrigin = .toolbar
+            }
+        }
+    }
+
+    private var canRestoreImportFocus: Bool {
+        navigation.selection == .library && navigation.libraryPath.isEmpty && !showingImporter
+            && selectedImportDetails == nil && pendingRemoval == nil
+    }
+
+    private var importDetailsAction: (() -> Void)? {
+        guard let feedback = library.importFeedback, !feedback.issues.isEmpty else { return nil }
+        return { selectedImportDetails = feedback }
     }
 }
 

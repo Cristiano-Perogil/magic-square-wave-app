@@ -7,7 +7,6 @@ final class AppNotices {
         let id = UUID()
         let title: String
         let message: String
-        var issues: [String] = []
     }
 
     var current: Notice?
