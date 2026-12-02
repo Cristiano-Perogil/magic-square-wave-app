@@ -10,6 +10,10 @@ public struct ZopharSource: CatalogProvider {
     static let pages = CatalogDestination(host: "www.zophar.net", pathPrefix: "/music/")
     static let archives = CatalogDestination(host: "fi.zophar.net", pathPrefix: "/soundfiles/", fileExtension: "zip")
 
+    public let bundledCollectionKeys = [
+        "Super Mario World (EMU)": "zophar:/music/nintendo-snes-spc/super-mario-world"
+    ]
+
     public init() {}
 
     private static let maxHTMLBytes = 2 * 1_024 * 1_024

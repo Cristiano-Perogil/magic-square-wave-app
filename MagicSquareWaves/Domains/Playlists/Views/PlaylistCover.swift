@@ -3,6 +3,8 @@ import SwiftUI
 struct PlaylistCover: View {
     let data: Data?
 
+    var cornerRadius: CGFloat = 12
+
     var body: some View {
         AppColor.accent.opacity(0.13)
             .aspectRatio(1, contentMode: .fit)
@@ -17,7 +19,7 @@ struct PlaylistCover: View {
                     Image(systemName: "music.note.list").font(AppFont.largeIcon).foregroundStyle(AppColor.accent)
                 }
             }
-            .clipShape(.rect(cornerRadius: 12))
+            .clipShape(.rect(cornerRadius: cornerRadius))
             .accessibilityHidden(true)
     }
 }

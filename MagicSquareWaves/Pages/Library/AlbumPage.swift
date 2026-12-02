@@ -16,20 +16,18 @@ struct AlbumPage: View {
 
         return List {
             Section {
-                CollectionHeader(title: game.name, subtitle: metadata.isEmpty ? platform : metadata.joined(separator: " · ")) {
-                    AlbumCover(url: model.artwork.artworkURL(forAlbumID: game.id))
-                }
-                .padding(.vertical)
-                HStack {
-                    Spacer(minLength: 0)
+                VStack(spacing: 12) {
+                    CollectionHeader(title: game.name, subtitle: metadata.isEmpty ? platform : metadata.joined(separator: " · ")) {
+                        AlbumCover(url: library.artwork.artworkURL(forAlbumID: game.id))
+                    }
                     ShuffleButton(isActive: isShuffling, isPlaying: model.isPlaying,
                                   didFinish: model.didFinishPlayback, isAvailable: !game.tracks.isEmpty) {
                         Task { await model.toggleAlbumShuffle(game) }
                     }
-                    .accessibilityValue(isShuffling ? playbackStatus : "")
                     .accessibilityIdentifier("album-shuffle-transport")
-                    Spacer(minLength: 0)
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical)
                 .listRowSeparator(.hidden)
             }
             Section {
@@ -44,10 +42,10 @@ struct AlbumPage: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if model.artwork.canFindArtwork(for: game.id) {
-                        let searching = model.artwork.isLookingUpArtwork(forAlbumID: game.id)
+                    if library.artwork.canFindArtwork(for: game.id) {
+                        let searching = library.artwork.isLookingUpArtwork(forAlbumID: game.id)
                         Button(searching ? "Buscando capa…" : "Buscar capa", systemImage: "photo") {
-                            Task { await model.artwork.findArtwork(forAlbumID: game.id) }
+                            Task { await library.artwork.findArtwork(forAlbumID: game.id) }
                         }
                         .disabled(searching)
                     }

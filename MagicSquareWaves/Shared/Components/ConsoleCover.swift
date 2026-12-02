@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct ConsoleCover: View {
+    var cornerRadius: CGFloat = 19
+
     var body: some View {
-        RoundedRectangle(cornerRadius: 19)
+        RoundedRectangle(cornerRadius: cornerRadius)
             .fill(
                 LinearGradient(
                     colors: [AppColor.coverStart, AppColor.coverEnd],

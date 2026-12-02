@@ -90,7 +90,7 @@ func importsAndDecodesBombermanWorld() async throws {
         let report: ImportReport
         if url.pathExtension == "zip" {
             report = try await store.importCatalogArchive(
-                url, id: "test:xa", title: "Bomberman World", profile: CatalogConsole.playstation.archiveProfile
+                url, id: "test:xa", title: "Bomberman World", profile: CatalogConsole.playstation.transferPolicy.profile
             )
         } else {
             report = try await store.importFile(url)

@@ -2,6 +2,7 @@ import PlayerCatalog
 import SwiftUI
 
 struct ContentView: View {
+    let playlists: PlaylistLibraryModel
     let model: PlayerViewModel
     let library: LibraryViewModel
     let generator: PlaylistGenerator
@@ -20,13 +21,13 @@ struct ContentView: View {
                 LibraryPage(model: model, library: library, navigation: navigation)
             }
             Tab("Playlists", systemImage: "music.note.list", value: .playlists) {
-                PlaylistsView(player: model, acceptRelationship: library.acceptRelationship, generator: generator)
+                PlaylistsView(library: playlists, player: model, acceptRelationship: library.acceptRelationship, generator: generator)
             }
             Tab("Catálogo", systemImage: "magnifyingglass", value: .catalog) {
                 CatalogView(catalog: catalog, library: library, navigation: navigation)
             }
             Tab("Configurações", systemImage: "gearshape", value: .settings) {
-                SettingsView(model: model)
+                SettingsView(model: model, artwork: library.artwork)
             }
         }
         .modifier(MiniPlayerAccessory(isEnabled: model.playerTrack != nil) {

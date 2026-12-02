@@ -24,7 +24,8 @@ package enum ImportError: LocalizedError, Equatable {
 }
 
 public enum ArchiveProfile: String, Sendable {
-    case standard, wii
+    case standard
+    case largeArchive = "wii"
 }
 
 struct ImportLimits: Decodable {
@@ -49,7 +50,7 @@ struct ImportPolicies: Decodable {
     subscript(profile: ArchiveProfile) -> ImportLimits {
         switch profile {
         case .standard: standard
-        case .wii: wii
+        case .largeArchive: wii
         }
     }
 

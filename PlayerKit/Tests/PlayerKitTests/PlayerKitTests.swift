@@ -459,7 +459,7 @@ func emulatedPlaybackFixture(for format: PlayableFormat) throws -> (data: Data, 
             ("Original.dsp", Data(count: 30_772_032)),
             ("Banner.bns", wiiBNSSample()),
         ]), named: "Wii grande.zip", to: root)
-        let report = try await store.importCatalogArchive(archive, id: "test:/wii-archive", title: "Wii", profile: .wii)
+        let report = try await store.importCatalogArchive(archive, id: "test:/wii-archive", title: "Wii", profile: .largeArchive)
         #expect(report.added == 1)
         #expect(report.issues == ["Original.dsp — formato ainda indisponível."])
         #expect(try await store.tracks().map(\.sourceName) == ["Banner.bns"])
@@ -480,6 +480,18 @@ func emulatedPlaybackFixture(for format: PlayableFormat) throws -> (data: Data, 
         #expect(report.issues.first?.hasPrefix("Broken.ast") == true)
         let reopened = LibraryStore(root: root.appending(path: "Library"))
         #expect(try await reopened.tracks().map(\.format) == [.ast, .ast])
+    }
+}
+
+@Test @MainActor func bundledEditionUsesOnlyTheActiveProvidersDeclaredKey() async throws {
+    try await withLibrary { _, store in
+        let folder = "Super Mario World (EMU)"
+        let original = CatalogClient(library: store, provider: ZopharSource())
+        #expect(original.libraryKey(forBundledCollection: folder) == "zophar:/music/nintendo-snes-spc/super-mario-world")
+        #expect(original.libraryKey(forBundledCollection: "Super Mario World") == nil)
+        let other = FixtureCatalogProvider(name: "Replacement", id: "replacement:42")
+        let replacement = CatalogClient(library: store, provider: other)
+        #expect(replacement.libraryKey(forBundledCollection: folder) == nil)
     }
 }
 
@@ -573,7 +585,7 @@ func emulatedPlaybackFixture(for format: PlayableFormat) throws -> (data: Data, 
         let fullArchive = try zip([banner, ("Theme.ast", wiiASTSample())])
         let initialArchive = try write(fullArchive, named: "Original.zip", to: root)
         let provider = FixtureCatalogProvider(name: "Fixture", id: "test:/restoration")
-        _ = try await store.importCatalogArchive(initialArchive, id: provider.id, title: "Fixture", profile: .wii)
+        _ = try await store.importCatalogArchive(initialArchive, id: provider.id, title: "Fixture", profile: .largeArchive)
         let snapshot = try await store.snapshot()
         let album = try #require(snapshot.artworkAlbums.first)
         let theme = try #require(snapshot.tracks.first { $0.format == .ast })
