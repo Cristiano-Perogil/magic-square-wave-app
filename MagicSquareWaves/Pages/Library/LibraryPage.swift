@@ -9,47 +9,43 @@ struct LibraryPage: View {
     let model: PlayerViewModel
     let library: LibraryViewModel
     @Bindable var navigation: AppNavigation
+    @State private var presentedImportFeedback: LibraryImportFeedback?
     @State private var selectedImportDetails: LibraryImportFeedback?
     @State private var showingImporter = false
     @State private var importOrigin: ImportOrigin?
     @AccessibilityFocusState(for: .voiceOver) private var focusedImportOrigin: ImportOrigin?
     @State private var pendingRemoval: LibraryViewModel.Removal?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack(path: $navigation.libraryPath) {
-            Group {
+            LibraryAlbumGrid(albums: library.isLoading ? [] : library.games, artwork: library.artwork) {
+                statusBanner
                 if library.isLoading {
-                    LoadingIndicator("Carregando biblioteca")
+                    EmptyView()
                 } else if library.games.isEmpty {
-                    ContentUnavailableView {
-                        Label("Biblioteca vazia", systemImage: "music.note")
-                    } description: {
-                        Text("Importe um SPC ou um álbum ZIP pelo app Arquivos.")
-                    } actions: {
-                        Button("Importar arquivos") { openImporter(from: .emptyLibrary) }
-                            .accessibilityFocused($focusedImportOrigin, equals: .emptyLibrary)
-                            .buttonStyle(PrimaryActionButtonStyle())
-                            .disabled(library.isImporting)
-                    }
+                    emptyLibrary
                 } else {
-                    LibraryAlbumGrid(albums: library.games, artwork: library.artwork) {
-                        ShortcutBar(items: library.consoleShortcuts.map { console in
-                            ShortcutItem(id: console.id, label: console.name, icon: console.icon) {
-                                navigation.openConsole(console)
-                            }
-                        })
-                        Text("Álbuns")
-                            .font(AppFont.collectionTitle)
-                            .accessibilityAddTraits(.isHeader)
-                    }
+                    ShortcutBar(items: library.consoleShortcuts.map { console in
+                        ShortcutItem(id: console.id, label: console.name, icon: console.icon) {
+                            navigation.openConsole(console)
+                        }
+                    })
+                    Text("Álbuns")
+                        .font(AppFont.collectionTitle)
+                        .accessibilityAddTraits(.isHeader)
                 }
             }
-            .modifier(OperationStatusPlacement(
-                message: library.importFeedback?.message,
-                isTop: true,
-                showDetails: importDetailsAction,
-                dismiss: { library.importFeedback = nil }
-            ))
+            .overlay {
+                if library.isLoading {
+                    LoadingIndicator("Carregando biblioteca")
+                }
+            }
+            .onChange(of: library.importFeedback?.id, initial: true) { _, _ in
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                    presentedImportFeedback = library.importFeedback
+                }
+            }
             .navigationTitle("Biblioteca")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -131,6 +127,36 @@ struct LibraryPage: View {
         }
     }
 
+    @ViewBuilder
+    private var statusBanner: some View {
+        if let feedback = presentedImportFeedback {
+            OperationStatusIndicator(
+                message: feedback.message,
+                showDetails: feedback.issues.isEmpty ? nil : { selectedImportDetails = feedback },
+                dismiss: {
+                    if library.importFeedback?.id == feedback.id {
+                        library.importFeedback = nil
+                    }
+                }
+            )
+            .id(feedback.id)
+            .transition(.opacity)
+        }
+    }
+
+    private var emptyLibrary: some View {
+        ContentUnavailableView {
+            Label("Biblioteca vazia", systemImage: "music.note")
+        } description: {
+            Text("Importe um SPC ou um álbum ZIP pelo app Arquivos.")
+        } actions: {
+            Button("Importar arquivos") { openImporter(from: .emptyLibrary) }
+                .accessibilityFocused($focusedImportOrigin, equals: .emptyLibrary)
+                .buttonStyle(PrimaryActionButtonStyle())
+                .disabled(library.isImporting)
+        }
+    }
+
     private func openImporter(from origin: ImportOrigin) {
         importOrigin = origin
         focusedImportOrigin = nil
@@ -154,11 +180,6 @@ struct LibraryPage: View {
     private var canRestoreImportFocus: Bool {
         navigation.selection == .library && navigation.libraryPath.isEmpty && !showingImporter
             && selectedImportDetails == nil && pendingRemoval == nil
-    }
-
-    private var importDetailsAction: (() -> Void)? {
-        guard let feedback = library.importFeedback, !feedback.issues.isEmpty else { return nil }
-        return { selectedImportDetails = feedback }
     }
 }
 
