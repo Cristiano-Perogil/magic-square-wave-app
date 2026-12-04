@@ -48,6 +48,7 @@ public actor AudioPlayback {
     private lazy var player = AVAudioPlayerNode()
     private var buffers: [AVAudioPCMBuffer] = []
     private var samples = [Int16](repeating: 0, count: Int(frames) * 2)
+    private var prefetchedFrames = 0
     private var decoder: (any StereoDecoder)?
     private var headroomHistory = PlaybackHeadroomHistory()
     private var outputLevel = PlaybackOutputLevel(format: nil)
@@ -294,6 +295,7 @@ public actor AudioPlayback {
         player.stop()
         decoder = nil
         outputLevel = PlaybackOutputLevel(format: nil)
+        prefetchedFrames = 0
         event = nil
         scheduledFrames = 0
         scheduledEnd = false
@@ -328,9 +330,18 @@ public actor AudioPlayback {
         guard let planes = buffer.floatChannelData else { throw MediaDecodeError.decodeFailed }
         let limit = frameLimit?.count
         let capacity = limit.map { min(Int(Self.frames), $0 - scheduledFrames) } ?? Int(Self.frames)
-        let frames = try samples.withUnsafeMutableBufferPointer { samples in
-            try decoder.renderFrames(into: UnsafeMutableBufferPointer(rebasing: samples.prefix(capacity * 2)))
+        let lookahead = outputLevel.lookaheadFrames(at: decoder.outputSampleRate)
+        let requested = limit.map { min(capacity + lookahead, $0 - scheduledFrames) } ?? (capacity + lookahead)
+        if requested * 2 > samples.count {
+            samples.append(contentsOf: repeatElement(0, count: requested * 2 - samples.count))
         }
+        var available = prefetchedFrames
+        if available < requested, !decoder.ended {
+            available += try samples.withUnsafeMutableBufferPointer {
+                try decoder.renderFrames(into: UnsafeMutableBufferPointer(rebasing: $0[(prefetchedFrames * 2)..<(requested * 2)]))
+            }
+        }
+        let frames = min(available, capacity)
         if frames == 0 {
             guard decoder.ended, scheduledFrames > 0 else { throw MediaDecodeError.decodeFailed }
             // An in-flight loop change can land exactly at the end of the audio already queued.
@@ -338,14 +349,19 @@ public actor AudioPlayback {
             planes[0][0] = 0
             planes[1][0] = 0
         } else {
-            samples.withUnsafeMutableBufferPointer {
-                outputLevel.write($0, frames: frames, sampleRate: decoder.outputSampleRate,
+            samples.withUnsafeBufferPointer {
+                outputLevel.write(UnsafeBufferPointer(rebasing: $0.prefix(available * 2)),
+                                  frames: frames, sampleRate: decoder.outputSampleRate,
                                   left: planes[0], right: planes[1])
             }
         }
+        prefetchedFrames = available - frames
+        for sample in 0..<(prefetchedFrames * 2) {
+            samples[sample] = samples[frames * 2 + sample]
+        }
         buffer.frameLength = AVAudioFrameCount(max(1, frames))
         scheduledFrames += frames
-        let ended = decoder.ended || scheduledFrames == limit
+        let ended = (decoder.ended && prefetchedFrames == 0) || scheduledFrames == limit
         scheduledEnd = ended
         pendingBuffers.append(index)
         enqueue(index, generation: generation, ended: ended)

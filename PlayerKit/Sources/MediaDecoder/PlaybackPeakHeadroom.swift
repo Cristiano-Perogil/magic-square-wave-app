@@ -12,13 +12,13 @@ package final class PlaybackPeakHeadroom {
 
     package init() {}
 
-    package struct GainRamp {
+    struct GainRamp {
         let initialGain: Double
         let finalGain: Double
         let start: Int
         let end: Int
 
-        package func gain(at frame: Int) -> Double {
+        func gain(at frame: Int) -> Double {
             if frame >= end { return finalGain }
             if frame <= start { return initialGain }
             let progress = Double(frame - start) / Double(end - start)
@@ -26,7 +26,7 @@ package final class PlaybackPeakHeadroom {
         }
     }
 
-    package func gain(
+    func gain(
         for samples: UnsafeMutableBufferPointer<Int16>, frames: Int, nominal: Double, sampleRate: Int
     ) -> GainRamp {
         let initial = nominal * attenuation
