@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import MediaDecoder
+import PlayerDomain
 
 public actor AudioPlayback {
     public enum Event: Sendable {
@@ -49,6 +50,7 @@ public actor AudioPlayback {
     private var samples = [Int16](repeating: 0, count: Int(frames) * 2)
     private var decoder: (any StereoDecoder)?
     private var headroomHistory = PlaybackHeadroomHistory()
+    private var outputLevel = PlaybackOutputLevel(format: nil)
     private var sampleRate: Int?
     private var scheduledFrames = 0
     private var scheduledEnd = false
@@ -91,6 +93,10 @@ public actor AudioPlayback {
                     albumID: albumID, file: file, trackIndex: trackIndex
                 )
             }
+            outputLevel = PlaybackOutputLevel(
+                format: PlayableFormat(rawValue: file.pathExtension.lowercased()),
+                decoderHeadroom: (decoder as? any PeakAdjustedDecoder)?.playbackHeadroom
+            )
             decoder.loopEnabled = loopEnabled
             self.decoder = decoder
             if let durationLimit, (0...86_400).contains(durationLimit.seconds) {
@@ -287,6 +293,7 @@ public actor AudioPlayback {
         #endif
         player.stop()
         decoder = nil
+        outputLevel = PlaybackOutputLevel(format: nil)
         event = nil
         scheduledFrames = 0
         scheduledEnd = false
@@ -331,10 +338,9 @@ public actor AudioPlayback {
             planes[0][0] = 0
             planes[1][0] = 0
         } else {
-            let scale = Float(1.0 / 32_768.0)
-            for frame in 0..<frames {
-                planes[0][frame] = Float(samples[2 * frame]) * scale
-                planes[1][frame] = Float(samples[2 * frame + 1]) * scale
+            samples.withUnsafeMutableBufferPointer {
+                outputLevel.write($0, frames: frames, sampleRate: decoder.outputSampleRate,
+                                  left: planes[0], right: planes[1])
             }
         }
         buffer.frameLength = AVAudioFrameCount(max(1, frames))
