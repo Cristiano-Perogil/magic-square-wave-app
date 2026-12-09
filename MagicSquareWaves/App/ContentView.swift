@@ -10,6 +10,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var focusMiniPlayer: Bool
     @State private var showingPlayer = false
+    @State private var pendingTrackDestination: AppNavigation.TrackDestination?
     @State private var navigation = AppNavigation()
 
     var body: some View {
@@ -37,10 +38,23 @@ struct ContentView: View {
         })
         .tint(AppColor.accent)
         .sheet(isPresented: $showingPlayer, onDismiss: {
-            focusMiniPlayer = model.playerTrack != nil
+            if let destination = pendingTrackDestination {
+                pendingTrackDestination = nil
+                if let album = library.games.first(where: { $0.id == destination.albumID }),
+                   album.tracks.contains(where: { $0.id == destination.trackID }) {
+                    navigation.openTrack(albumID: destination.albumID, trackID: destination.trackID)
+                } else {
+                    focusMiniPlayer = model.playerTrack != nil
+                }
+            } else {
+                focusMiniPlayer = model.playerTrack != nil
+            }
         }) {
             if let track = model.playerTrack {
-                NowPlayingView(model: model, track: track)
+                NowPlayingView(model: model, track: track) { albumID, trackID in
+                    pendingTrackDestination = .init(albumID: albumID, trackID: trackID)
+                    showingPlayer = false
+                }
             }
         }
         .sheet(item: $artwork.artworkChoice) { choice in

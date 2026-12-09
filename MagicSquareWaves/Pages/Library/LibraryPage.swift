@@ -72,7 +72,7 @@ struct LibraryPage: View {
                     LibraryConsolePage(console: console, library: library)
                 case let .album(id):
                     if let game = library.games.first(where: { $0.id == id }) {
-                        AlbumPage(model: model, library: library, game: game) { pendingRemoval = $0 }
+                        AlbumPage(model: model, library: library, game: game, navigation: navigation) { pendingRemoval = $0 }
                     }
                 }
             }
