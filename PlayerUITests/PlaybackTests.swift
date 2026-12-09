@@ -27,6 +27,33 @@ final class PlaybackTests: XCTestCase {
     }
 
     @MainActor
+    func testNowPlayingAlbumOpensCurrentTrackInLibrary() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        let game = seedAlbum(in: app)
+        XCTAssertTrue(game.waitForExistence(timeout: 25))
+        game.tap()
+        let track = app.buttons["track-11a Overworld.spc"]
+        for _ in 0..<8 where !track.isHittable { app.swipeUp() }
+        XCTAssertTrue(track.isHittable)
+        track.tap()
+        let miniPlayer = app.buttons["open-now-playing"]
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 10))
+
+        app.tabBars.buttons["Catálogo"].tap()
+        miniPlayer.tap()
+        let album = app.buttons["now-playing-album"]
+        XCTAssertTrue(album.waitForExistence(timeout: 10))
+        album.tap()
+        XCTAssertTrue(track.waitForExistence(timeout: 10))
+        XCTAssertTrue(track.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertFalse(album.exists)
+        XCTAssertTrue(app.buttons["album-shuffle-transport"].exists)
+    }
+
+    @MainActor
     func testMiniPlayerStaysVisibleWhilePaused() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -4,6 +4,7 @@ import SwiftUI
 struct NowPlayingView: View {
     let model: PlayerViewModel
     let track: Track
+    let openTrack: (String, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AccessibilityFocusState private var focusTitle: Bool
@@ -78,10 +79,27 @@ struct NowPlayingView: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($focusTitle)
                     .accessibilityIdentifier("now-playing-title")
-                Text(model.currentAlbumTitle)
-                    .font(AppFont.secondary)
-                    .foregroundStyle(AppColor.secondaryText)
-                    .lineLimit(1)
+                if let albumID = model.playingAlbumID {
+                    Button {
+                        openTrack(albumID, track.id)
+                    } label: {
+                        Text(model.currentAlbumTitle)
+                            .font(AppFont.secondary)
+                            .foregroundStyle(AppColor.accent)
+                            .lineLimit(1)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                            .padding(.vertical, -12)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Abrir álbum na biblioteca")
+                    .accessibilityIdentifier("now-playing-album")
+                } else {
+                    Text(model.currentAlbumTitle)
+                        .font(AppFont.secondary)
+                        .foregroundStyle(AppColor.secondaryText)
+                        .lineLimit(1)
+                }
             }
 
             if !sideBySide {
