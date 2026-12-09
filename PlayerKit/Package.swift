@@ -35,7 +35,7 @@ let package = Package(
             dependencies: ["PlayerDomain", "MediaDecoder", "CMiniz", "CSevenZip"],
             resources: [.process("Resources")]
         ),
-        .target(name: "PlayerAudio", dependencies: ["MediaDecoder"]),
+        .target(name: "PlayerAudio", dependencies: ["MediaDecoder", "PlayerDomain"]),
         .target(name: "TrackMetadata", dependencies: ["PlayerDomain"]),
         .target(name: "PlayerCatalog", dependencies: ["PlayerDomain", "PlayerStorage", "TrackMetadata"],
                 resources: [.process("Resources")]),
